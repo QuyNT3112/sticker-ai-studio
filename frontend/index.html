@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Sticker Studio — Local GPU</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">✨</span>
+      <div>
+        <h1>AI Sticker Studio</h1>
+        <p class="subtitle">Local Sticker Generator, Pose Editor &amp; AI Visual Search</p>
+      </div>
+    </div>
+    <div class="sys-pill" id="sys-status">
+      <span class="dot"></span>
+      <span id="sys-text">Đang kiểm tra GPU...</span>
+      <button id="btn-unload" class="btn-ghost-sm" title="Giải phóng VRAM">Giải phóng VRAM</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="studio">🎨 Sticker Studio (AI Diffusion)</button>
+    <button class="tab-btn" data-tab="vector">📐 2D Code Sticker (Đồ hoạ Vector)</button>
+    <button class="tab-btn" data-tab="search">🔍 AI Visual Search (Pinterest &amp; Lọc ảnh mẫu)</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: STICKER STUDIO -->
+    <section id="tab-studio" class="tab-panel active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. Đầu vào &amp; Cấu hình Model</h2>
+
+          <div class="field">
+            <label>Chọn Model AI (chạy Local)</label>
+            <select id="model-select">
+              <option value="sdxl-ip-adapter">SDXL-Turbo + IP-Adapter-Plus (Giữ nhân vật &amp; Đổi động tác — Khuyên dùng)</option>
+              <option value="sdxl-turbo">SDXL-Turbo (Tạo sticker mới từ prompt, Nhanh)</option>
+              <option value="instruct-pix2pix">InstructPix2Pix (Chỉnh sửa theo lệnh, Nhẹ)</option>
+              <option value="flux-kontext">FLUX.1-Kontext-dev 4-bit (Bám sát nhân vật nhất - Cần HF_TOKEN)</option>
+            </select>
+            <small class="hint" id="model-hint">Giữ nguyên nhân vật/nét vẽ từ ảnh mẫu và tạo động tác mới theo prompt (~8 giây).</small>
+          </div>
+
+          <div class="field">
+            <label>Ảnh Sticker Mẫu (Tuỳ chọn — dùng khi muốn sửa động tác/biểu cảm)</label>
+            <div class="dropzone" id="studio-dropzone">
+              <input type="file" id="studio-ref-file" accept="image/*" hidden />
+              <div id="studio-ref-empty">
+                <p>Kéo thả ảnh vào đây hoặc <strong>chọn tệp</strong></p>
+                <span>Bỏ trống nếu muốn tạo sticker mới hoàn toàn từ prompt</span>
+              </div>
+              <div id="studio-ref-preview-wrap" class="preview-wrap hidden">
+                <img id="studio-ref-preview" alt="Reference" />
+                <button type="button" id="studio-ref-clear" class="btn-danger-sm">Xoá ảnh mẫu</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Prompt / Yêu cầu chỉnh sửa (Hỗ trợ Tiếng Việt &amp; Tiếng Anh — tự động dịch &amp; tối ưu)</label>
+            <textarea id="studio-prompt" rows="3" placeholder="Ví dụ: giơ một tay lên cao trên đầu như đang bám lấy sợi dây vô hình, thân hơi nghiêng tinh nghịch..."></textarea>
+            <div class="chips" id="pose-presets">
+              <button type="button" class="chip" data-prompt="vẫy tay chào vui vẻ với nụ cười tươi">👋 Vẫy tay chào</button>
+              <button type="button" class="chip" data-prompt="nhảy lên cao vui sướng, hai tay giơ lên trời">🎉 Nhảy vui sướng</button>
+              <button type="button" class="chip" data-prompt="khóc mếu dễ thương với giọt nước mắt hoạt hình">😭 Khóc mếu</button>
+              <button type="button" class="chip" data-prompt="giơ ngón tay cái tự tin và nháy mắt">👍 Giơ ngón cái</button>
+              <button type="button" class="chip" data-prompt="cầm ly trà sữa trân châu bằng hai tay, biểu cảm thích thú">🧋 Uống trà sữa</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Kích thước xuất ảnh (chọn nhiều kích thước sắc nét)</label>
+            <div class="size-grid">
+              <label class="check-pill"><input type="checkbox" name="sizes" value="512" checked /> 512×512</label>
+              <label class="check-pill"><input type="checkbox" name="sizes" value="768" /> 768×768</label>
+              <label class="check-pill"><input type="checkbox" name="sizes" value="1024" checked /> 1024×1024</label>
+              <label class="check-pill"><input type="checkbox" name="sizes" value="1536" /> 1536×1536</label>
+              <label class="check-pill"><input type="checkbox" name="sizes" value="2048" /> 2048×2048</label>
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label>Định dạng</label>
+              <select id="output-format">
+                <option value="png">PNG (Nền trong suốt)</option>
+                <option value="webp">WEBP (Nhẹ, Sticker Chat)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Viền trắng Sticker: <span id="border-val">16</span>px</label>
+              <input type="range" id="border-px" min="0" max="32" value="16" />
+            </div>
+          </div>
+
+          <div class="toggles">
+            <label><input type="checkbox" id="remove-bg" checked /> Tự động tách nền (Transparent)</label>
+            <label><input type="checkbox" id="sharpen" checked /> Tăng độ nét (UnsharpMask)</label>
+            <label><input type="checkbox" id="enhance-prompt" checked /> Tối ưu prompt phong cách Sticker</label>
+          </div>
+
+          <details class="advanced">
+            <summary>Tuỳ chỉnh nâng cao (IP-Adapter / Strength / Seed)</summary>
+            <div class="row-2">
+              <div class="field">
+                <label>Độ bám nhân vật (IP-Adapter): <span id="ip-scale-val">0.65</span></label>
+                <input type="range" id="ip-adapter-scale" min="0.30" max="0.85" step="0.05" value="0.65" />
+              </div>
+              <div class="field">
+                <label>Strength (Img2Img): <span id="strength-val">0.65</span></label>
+                <input type="range" id="strength" min="0.35" max="0.95" step="0.05" value="0.65" />
+              </div>
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label>Image Guidance (Pix2Pix): <span id="img-guid-val">1.5</span></label>
+                <input type="range" id="img-guidance" min="1.0" max="3.0" step="0.1" value="1.5" />
+              </div>
+              <div class="field">
+                <label>Seed (-1 = ngẫu nhiên)</label>
+                <input type="number" id="seed" value="-1" />
+              </div>
+            </div>
+          </details>
+
+          <button id="btn-generate" class="btn-primary">✨ Tạo / Chỉnh sửa Sticker</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>2. Kết quả Sticker</h2>
+            <a id="btn-sticker-zip" class="btn-secondary hidden" href="#" download>📦 Tải tất cả (.ZIP)</a>
+          </div>
+          <div id="studio-status" class="status-box hidden"></div>
+          <div id="studio-results" class="sticker-results">
+            <div class="empty-state">Sticker sau khi tạo sẽ hiển thị tại đây với nền caro trong suốt để bạn kiểm tra viền và tải từng kích thước.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: 2D CODE STICKER -->
+    <section id="tab-vector" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>📐 Tạo Đồ Hoạ 2D Sticker bằng Code (SVG Vector)</h2>
+          <div class="field">
+            <label>Yêu cầu đồ hoạ 2D (Tiếng Việt / Tiếng Anh)</label>
+            <input type="text" id="vec-prompt" placeholder="Ví dụ: người bánh gừng giơ một tay lên cao đu dây, mèo vẫy tay, CỐ LÊN!..." />
+            <div class="chips" id="vec-presets">
+              <button type="button" class="chip" data-prompt="người bánh gừng giơ một tay lên cao đu dây">🎄 Bánh gừng đu dây</button>
+              <button type="button" class="chip" data-prompt="mèo chibi vẫy tay chào">🐱 Mèo vẫy tay</button>
+              <button type="button" class="chip" data-prompt="người bánh gừng khóc mếu dễ thương">😭 Bánh gừng khóc</button>
+              <button type="button" class="chip" data-prompt="CỐ LÊN!">💬 Sticker chữ CỐ LÊN!</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Mã Code SVG 2D (Tự sinh từ yêu cầu hoặc tự chỉnh sửa trực tiếp)</label>
+            <textarea id="vec-svg-code" rows="11" style="font-family: Consolas, monospace; font-size: 12px;" placeholder="Để trống để hệ thống tự sinh code SVG từ yêu cầu ở trên, hoặc dán/sửa code SVG tại đây..."></textarea>
+          </div>
+          <div class="row-2">
+            <div class="field">
+              <label>Kích thước xuất (Vector siêu nét)</label>
+              <input type="text" id="vec-sizes" value="512,1024,2048" />
+            </div>
+            <div class="field">
+              <label>Viền trắng Sticker (px)</label>
+              <input type="number" id="vec-border" min="0" max="40" value="16" />
+            </div>
+          </div>
+          <div class="row-2">
+            <button id="btn-vec-gen" class="btn-primary">⚡ Sinh Code &amp; Xuất Sticker</button>
+            <button id="btn-vec-render" class="btn-secondary" style="width:100%;">🎨 Render từ Code đang sửa</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Kết quả Đồ Hoạ 2D Vector</h2>
+            <a id="btn-vec-zip" class="btn-secondary hidden" href="#" download>📦 Tải tất cả (.ZIP)</a>
+          </div>
+          <div id="vec-status" class="status-box hidden"></div>
+          <div id="vec-results" class="sticker-results">
+            <div class="empty-state">Đồ hoạ 2D vector xuất từ code sẽ siêu nét ở mọi kích thước (512px → 2048px+) và có nền trong suốt.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: AI VISUAL SEARCH -->
+    <section id="tab-search" class="tab-panel">
+      <div class="card mb-16">
+        <h2>🔍 Tìm kiếm ảnh mẫu từ Pinterest &amp; Web bằng AI</h2>
+        <div class="grid-search">
+          <div>
+            <div class="field">
+              <label>Từ khoá tìm kiếm (AI sẽ tự động sinh thêm nhiều từ khoá tương tự)</label>
+              <input type="text" id="search-keyword" placeholder="Ví dụ: cute chibi cat sticker, mèo trắng dễ thương..." />
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label>Ngưỡng giống tối thiểu: <span id="sim-val">60</span>%</label>
+                <input type="range" id="min-similarity" min="30" max="95" value="60" />
+              </div>
+              <div class="field">
+                <label>Số ảnh giống nhất xuất ra</label>
+                <input type="number" id="top-k" min="4" max="50" value="20" />
+              </div>
+            </div>
+            <div class="toggles">
+              <label><input type="checkbox" id="src-pinterest" checked /> Tìm trên Pinterest</label>
+              <label><input type="checkbox" id="src-web" checked /> Tìm thêm nguồn Web/Bing</label>
+              <label><input type="checkbox" id="use-vlm" /> Dùng Qwen2.5-VL (phân tích sâu ảnh mẫu)</label>
+            </div>
+            <button id="btn-search" class="btn-primary mt-12">🚀 Tìm &amp; Lọc ảnh giống nhất</button>
+          </div>
+
+          <div class="field">
+            <label>Ảnh mẫu để AI so sánh &amp; sinh từ khoá</label>
+            <div class="dropzone" id="search-dropzone">
+              <input type="file" id="search-ref-file" accept="image/*" hidden />
+              <div id="search-ref-empty">
+                <p>Kéo thả ảnh mẫu vào đây hoặc <strong>chọn tệp</strong></p>
+                <span>AI (SigLIP) sẽ so sánh từng ảnh tìm được và chỉ giữ lại ảnh giống nhất</span>
+              </div>
+              <div id="search-ref-preview-wrap" class="preview-wrap hidden">
+                <img id="search-ref-preview" alt="Search Reference" />
+                <button type="button" id="search-ref-clear" class="btn-danger-sm">Xoá ảnh</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Kết quả đã lọc theo độ tương đồng</h2>
+            <p id="search-meta" class="subtitle"></p>
+          </div>
+          <a id="btn-search-zip" class="btn-secondary hidden" href="#" download>📦 Tải tất cả ảnh đã lọc (.ZIP)</a>
+        </div>
+        <div id="expanded-queries" class="chips mb-12"></div>
+        <div id="search-status" class="status-box hidden"></div>
+        <div id="search-results" class="search-grid">
+          <div class="empty-state">Nhập từ khoá hoặc tải ảnh mẫu lên để AI tự mở rộng từ khoá, quét Pinterest/Web và lọc ra những ảnh giống nhất.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

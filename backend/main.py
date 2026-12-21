@@ -1,0 +1,254 @@
+import io
+import json
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+
+from backend.config import BASE_DIR, OUTPUT_DIR, SEARCH_CACHE_DIR, STICKERS_DIR
+from backend.services.image_scraper import search_and_download_candidates
+from backend.services.model_manager import model_manager
+from backend.services.search_ai import expand_keywords_fast, expand_keywords_vlm, rank_similar_images
+from backend.services.sticker_service import generate_or_edit_sticker
+from backend.services.vector_sticker import generate_svg_from_prompt, render_svg_sticker
+
+FRONTEND_DIR = BASE_DIR / "frontend"
+
+app = FastAPI(title="AI Sticker Studio", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+app.mount("/outputs", StaticFiles(directory=str(OUTPUT_DIR)), name="outputs")
+
+
+@app.get("/")
+async def index():
+    return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.get("/api/system-info")
+async def system_info():
+    return model_manager.get_system_info()
+
+
+@app.post("/api/model/unload")
+async def unload_model():
+    model_manager.unload_heavy_model()
+    return {"status": "ok", "system": model_manager.get_system_info()}
+
+
+@app.post("/api/sticker/generate")
+async def api_sticker_generate(
+    prompt: str = Form(...),
+    model_key: str = Form("sdxl-ip-adapter"),
+    sizes: str = Form("512,1024"),
+    remove_bg: bool = Form(True),
+    border_px: int = Form(16),
+    sharpen: bool = Form(True),
+    enhance_prompt: bool = Form(True),
+    strength: float = Form(0.65),
+    ip_adapter_scale: float = Form(0.65),
+    guidance_scale: float = Form(7.5),
+    image_guidance_scale: float = Form(1.5),
+    steps: Optional[int] = Form(None),
+    seed: Optional[int] = Form(-1),
+    output_format: str = Form("png"),
+    reference_image: Optional[UploadFile] = File(None),
+    reference_local_url: Optional[str] = Form(None),
+):
+    ref_pil: Optional[Image.Image] = None
+    if reference_image is not None and reference_image.filename:
+        raw = await reference_image.read()
+        ref_pil = Image.open(io.BytesIO(raw))
+    elif reference_local_url:
+        # Allow loading an image directly from outputs/search_cache/...
+        rel = reference_local_url.lstrip("/")
+        if rel.startswith("outputs/"):
+            candidate_path = (BASE_DIR / rel).resolve()
+            if OUTPUT_DIR.resolve() in candidate_path.parents and candidate_path.exists():
+                ref_pil = Image.open(candidate_path)
+
+    parsed_sizes = []
+    for part in sizes.split(","):
+        part = part.strip()
+        if part.isdigit():
+            val = int(part)
+            if 128 <= val <= 4096:
+                parsed_sizes.append(val)
+    if not parsed_sizes:
+        parsed_sizes = [512, 1024]
+
+    try:
+        result = generate_or_edit_sticker(
+            prompt=prompt,
+            model_key=model_key,
+            reference_image=ref_pil,
+            sizes=parsed_sizes,
+            remove_bg=remove_bg,
+            border_px=border_px,
+            sharpen=sharpen,
+            enhance_prompt=enhance_prompt,
+            strength=strength,
+            ip_adapter_scale=ip_adapter_scale,
+            guidance_scale=guidance_scale,
+            image_guidance_scale=image_guidance_scale,
+            steps=steps if (steps and steps > 0) else None,
+            seed=seed,
+            output_format=output_format,
+        )
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/vector/sticker")
+async def api_vector_sticker(
+    prompt: str = Form(""),
+    svg_code: str = Form(""),
+    sizes: str = Form("512,1024,2048"),
+    border_px: int = Form(16),
+    sharpen: bool = Form(True),
+    output_format: str = Form("png"),
+):
+    code = svg_code.strip()
+    if not code:
+        if not prompt.strip():
+            raise HTTPException(status_code=400, detail="Vui lòng nhập mô tả hoặc mã SVG.")
+        code = generate_svg_from_prompt(prompt)
+
+    parsed_sizes = [int(p.strip()) for p in sizes.split(",") if p.strip().isdigit() and 128 <= int(p.strip()) <= 4096]
+    if not parsed_sizes:
+        parsed_sizes = [512, 1024]
+
+    try:
+        return render_svg_sticker(
+            svg_code=code,
+            sizes=parsed_sizes,
+            border_px=border_px,
+            sharpen=sharpen,
+            output_format=output_format,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Lỗi render SVG: {exc}")
+
+
+@app.get("/api/sticker/download-zip/{batch_id}")
+async def download_sticker_zip(batch_id: str):
+    if not batch_id.isalnum():
+        raise HTTPException(status_code=400, detail="Invalid batch_id")
+    matched = list(STICKERS_DIR.glob(f"sticker_{batch_id}_*"))
+    if not matched:
+        raise HTTPException(status_code=404, detail="Không tìm thấy batch sticker")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in matched:
+            zf.write(f, arcname=f.name)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="stickers_{batch_id}.zip"'},
+    )
+
+
+@app.post("/api/search/visual")
+async def api_visual_search(
+    keyword: str = Form(""),
+    use_vlm: bool = Form(False),
+    include_pinterest: bool = Form(True),
+    include_web: bool = Form(True),
+    min_similarity: float = Form(60.0),
+    top_k: int = Form(20),
+    reference_image: Optional[UploadFile] = File(None),
+):
+    if not keyword.strip() and (reference_image is None or not reference_image.filename):
+        raise HTTPException(status_code=400, detail="Vui lòng nhập từ khoá hoặc tải lên ảnh mẫu.")
+
+    ref_pil: Optional[Image.Image] = None
+    if reference_image is not None and reference_image.filename:
+        raw = await reference_image.read()
+        ref_pil = Image.open(io.BytesIO(raw)).convert("RGB")
+
+    # 1. AI Keyword Expansion
+    if use_vlm:
+        queries = expand_keywords_vlm(keyword, ref_pil, num_queries=5)
+        # Unload VLM if needed to keep VRAM clean
+        model_manager.unload_heavy_model()
+    else:
+        queries = expand_keywords_fast(keyword, ref_pil, num_queries=5)
+
+    # 2. Scrape Pinterest & Web candidates
+    search_id = uuid.uuid4().hex[:10]
+    save_dir = SEARCH_CACHE_DIR / search_id
+    save_dir.mkdir(parents=True, exist_ok=True)
+
+    candidates = await search_and_download_candidates(
+        queries=queries,
+        include_pinterest=include_pinterest,
+        include_web=include_web,
+        per_query_limit=12,
+        save_dir=save_dir,
+    )
+
+    # 3. AI Visual Comparison & Filtering
+    if ref_pil is not None and candidates:
+        ranked = rank_similar_images(
+            reference_image=ref_pil,
+            candidates=candidates,
+            min_similarity=max(0.0, min(1.0, min_similarity / 100.0)),
+            top_k=top_k,
+        )
+    else:
+        ranked = [
+            {k: v for k, v in c.items() if k != "pil_image"}
+            for c in candidates[:top_k]
+        ]
+
+    # Save manifest of filtered images so ZIP download only includes the best matches
+    manifest_path = save_dir / "manifest.json"
+    manifest_path.write_text(json.dumps([r["filename"] for r in ranked]), encoding="utf-8")
+
+    return {
+        "search_id": search_id,
+        "expanded_queries": queries,
+        "total_scanned": len(candidates),
+        "returned_count": len(ranked),
+        "results": ranked,
+    }
+
+
+@app.get("/api/search/download-zip/{search_id}")
+async def download_search_zip(search_id: str):
+    if not search_id.isalnum():
+        raise HTTPException(status_code=400, detail="Invalid search_id")
+    save_dir = SEARCH_CACHE_DIR / search_id
+    manifest_path = save_dir / "manifest.json"
+    if not manifest_path.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy kết quả tìm kiếm")
+
+    filenames = json.loads(manifest_path.read_text(encoding="utf-8"))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fname in filenames:
+            fpath = save_dir / fname
+            if fpath.exists():
+                zf.write(fpath, arcname=fname)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="ai_search_{search_id}.zip"'},
+    )

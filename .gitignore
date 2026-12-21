@@ -1,0 +1,20 @@
+# Environment & secrets
+.env
+.env.*
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Generated outputs & caches
+outputs/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
