@@ -362,6 +362,277 @@ $("#btn-anim-generate").addEventListener("click", async () => {
   }
 });
 
+// ==================== BATCH RESIZE & RENAME (GIF / WebP) ====================
+let resizeQueue = []; // [{ id, file, url }]
+let resizeSeqCounter = 0;
+
+function sanitizePartJS(name, fallback = "sticker") {
+  const cleaned = String(name || "")
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[._ ]+|[._ ]+$/g, "");
+  return cleaned || fallback;
+}
+
+function getResizeDateStr() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
+}
+
+function formatPreviewFilename(pattern, origName, index, targetW, targetH, outFmt, usedNames, dateStr) {
+  const lastDot = origName.lastIndexOf(".");
+  const origStem = lastDot > 0 ? origName.slice(0, lastDot) : origName;
+  const origExt = lastDot > 0 ? origName.slice(lastDot + 1).toLowerCase() : "gif";
+  const ext = outFmt === "keep" ? (origExt === "webp" ? "webp" : "gif") : outFmt;
+  const pat = (pattern || "").trim() || "{name}_{w}x{h}";
+  const safeOrig = sanitizePartJS(origStem, `sticker_${index}`);
+
+  let rendered = pat.replace(/\{([a-zA-Z_]+)(?::([^{}]+))?\}/g, (match, key, fmt) => {
+    const map = {
+      name: safeOrig,
+      n: index,
+      w: targetW,
+      h: targetH,
+      orig_w: "W",
+      orig_h: "H",
+      date: dateStr,
+      ext,
+    };
+    if (!(key in map)) return match;
+    const val = map[key];
+    if (key === "n" && fmt) {
+      const m = fmt.match(/^0?(\d+)d$/);
+      if (m) return String(val).padStart(parseInt(m[1], 10), "0");
+    }
+    return String(val);
+  });
+  rendered = rendered.replace(/\.(gif|webp)$/i, "");
+  const safeStem = sanitizePartJS(rendered, `sticker_${index}`);
+  let candidate = `${safeStem}.${ext}`;
+  let c = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    candidate = `${safeStem}_${c}.${ext}`;
+    c++;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function escapeHtml(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderResizeQueue() {
+  const listEl = $("#resize-queue-list");
+  const countEl = $("#resize-queue-count");
+  const clearBtn = $("#btn-resize-clear");
+
+  if (!resizeQueue.length) {
+    countEl.textContent = "Chưa chọn file nào";
+    clearBtn.classList.add("hidden");
+    listEl.innerHTML = "";
+    return;
+  }
+
+  countEl.textContent = `Đã chọn ${resizeQueue.length} file (xem trước tên mới bên dưới)`;
+  clearBtn.classList.remove("hidden");
+
+  const pattern = $("#resize-pattern").value;
+  const startIdx = parseInt($("#resize-start-index").value, 10) || 0;
+  const targetW = parseInt($("#resize-width").value, 10) || 240;
+  const targetH = parseInt($("#resize-height").value, 10) || 240;
+  const outFmt = $("#resize-output-format").value;
+  const dateStr = getResizeDateStr();
+  const used = new Set();
+
+  listEl.innerHTML = resizeQueue
+    .map((item, i) => {
+      const previewName = formatPreviewFilename(
+        pattern,
+        item.file.name,
+        startIdx + i,
+        targetW,
+        targetH,
+        outFmt,
+        used,
+        dateStr
+      );
+      return `
+        <div class="resize-queue-item">
+          <img class="resize-queue-thumb checkerboard" src="${item.url}" alt="" />
+          <div class="resize-queue-names">
+            <span class="resize-queue-orig" title="${escapeHtml(item.file.name)}">${escapeHtml(item.file.name)} • ${formatBytes(item.file.size)}</span>
+            <span class="resize-queue-new" title="${escapeHtml(previewName)}">→ ${escapeHtml(previewName)}</span>
+          </div>
+          <button type="button" class="btn-danger-sm btn-resize-remove" data-id="${item.id}" title="Bỏ file này">✕</button>
+        </div>`;
+    })
+    .join("");
+
+  $$(".btn-resize-remove").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.id);
+      const found = resizeQueue.find((x) => x.id === id);
+      if (found) URL.revokeObjectURL(found.url);
+      resizeQueue = resizeQueue.filter((x) => x.id !== id);
+      renderResizeQueue();
+    });
+  });
+}
+
+function addFilesToResizeQueue(fileList) {
+  const accepted = [];
+  for (const f of fileList) {
+    const ext = f.name.split(".").pop().toLowerCase();
+    if (ext === "gif" || ext === "webp" || f.type === "image/gif" || f.type === "image/webp") {
+      accepted.push(f);
+    }
+  }
+  if (!accepted.length) {
+    alert("Vui lòng chọn file .GIF hoặc .WebP!");
+    return;
+  }
+  for (const f of accepted) {
+    resizeQueue.push({
+      id: ++resizeSeqCounter,
+      file: f,
+      url: URL.createObjectURL(f),
+    });
+  }
+  renderResizeQueue();
+}
+
+const resizeDropzone = $("#resize-dropzone");
+const resizeFileInput = $("#resize-files");
+resizeDropzone.addEventListener("click", () => resizeFileInput.click());
+resizeDropzone.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  resizeDropzone.classList.add("dragover");
+});
+resizeDropzone.addEventListener("dragleave", () => resizeDropzone.classList.remove("dragover"));
+resizeDropzone.addEventListener("drop", (e) => {
+  e.preventDefault();
+  resizeDropzone.classList.remove("dragover");
+  if (e.dataTransfer.files.length) addFilesToResizeQueue(e.dataTransfer.files);
+});
+resizeFileInput.addEventListener("change", () => {
+  if (resizeFileInput.files.length) {
+    addFilesToResizeQueue(resizeFileInput.files);
+    resizeFileInput.value = "";
+  }
+});
+
+$("#btn-resize-clear").addEventListener("click", () => {
+  resizeQueue.forEach((x) => URL.revokeObjectURL(x.url));
+  resizeQueue = [];
+  renderResizeQueue();
+});
+
+$("#resize-quality").addEventListener("input", (e) => {
+  $("#resize-quality-val").textContent = e.target.value;
+});
+
+$$("#resize-size-presets .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    $("#resize-width").value = chip.dataset.w;
+    $("#resize-height").value = chip.dataset.h;
+    renderResizeQueue();
+  });
+});
+
+$$("#resize-pattern-presets .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    $("#resize-pattern").value = chip.dataset.pat;
+    renderResizeQueue();
+  });
+});
+
+["#resize-pattern", "#resize-start-index", "#resize-width", "#resize-height", "#resize-output-format"].forEach((sel) => {
+  $(sel).addEventListener("input", renderResizeQueue);
+  $(sel).addEventListener("change", renderResizeQueue);
+});
+
+$("#btn-resize-run").addEventListener("click", async () => {
+  if (!resizeQueue.length) {
+    alert("Vui lòng chọn ít nhất 1 file GIF hoặc WebP!");
+    return;
+  }
+
+  const fd = new FormData();
+  for (const item of resizeQueue) {
+    fd.append("files", item.file, item.file.name);
+  }
+  fd.append("width", $("#resize-width").value || "240");
+  fd.append("height", $("#resize-height").value || "240");
+  fd.append("fit_mode", $("#resize-fit-mode").value);
+  fd.append("output_format", $("#resize-output-format").value);
+  fd.append("rename_pattern", $("#resize-pattern").value || "{name}_{w}x{h}");
+  fd.append("start_index", $("#resize-start-index").value || "1");
+  fd.append("webp_quality", $("#resize-quality").value || "90");
+  fd.append("sharpen", $("#resize-sharpen").checked);
+  fd.append("zip_name", $("#resize-zip-name").value.trim());
+
+  const btn = $("#btn-resize-run");
+  const status = $("#resize-status");
+  const zipBtn = $("#btn-resize-zip");
+  btn.disabled = true;
+  zipBtn.classList.add("hidden");
+  status.className = "status-box";
+  status.textContent = `⏳ Đang resize ${resizeQueue.length} file GIF/WebP động (giữ nguyên toàn bộ frame & chuyển động)...`;
+  status.classList.remove("hidden");
+
+  try {
+    const res = await fetch("/api/resize/batch", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Lỗi resize hàng loạt");
+
+    const errNote = data.error_count ? ` | ⚠️ Lỗi: ${data.error_count} file` : "";
+    status.textContent = `✅ Hoàn tất ${data.success_count}/${data.total_input} file trong ${data.elapsed_sec}s${errNote} | ZIP: ${data.zip_filename}`;
+    zipBtn.href = data.zip_url;
+    zipBtn.setAttribute("download", data.zip_filename);
+    zipBtn.classList.remove("hidden");
+
+    const grid = $("#resize-results");
+    grid.innerHTML = data.results
+      .map(
+        (r) => `
+      <div class="sticker-card">
+        <div class="img-box checkerboard">
+          <img src="${r.url}?t=${Date.now()}" alt="${escapeHtml(r.new_filename)}" />
+        </div>
+        <div class="resize-card-info">
+          <strong title="${escapeHtml(r.new_filename)}">${escapeHtml(r.new_filename)}</strong>
+          <span>${r.orig_w}×${r.orig_h} → <b>${r.width}×${r.height}px</b> (${r.format.toUpperCase()})</span>
+          <span>${r.n_frames} frame • ${(r.total_duration_ms / 1000).toFixed(2)}s • ${formatBytes(r.size_bytes)}</span>
+        </div>
+        <div class="meta">
+          <span class="tag-ok">Giữ full chuyển động</span>
+          <a class="btn-secondary" href="${r.url}" download="${escapeHtml(r.new_filename)}">⬇ Tải</a>
+        </div>
+      </div>`
+      )
+      .join("");
+  } catch (err) {
+    status.className = "status-box error";
+    status.textContent = `❌ ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // 2D Vector Code Sticker
 $$("#vec-presets .chip").forEach((chip) => {
   chip.addEventListener("click", () => {

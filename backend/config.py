@@ -14,10 +14,11 @@ os.environ.setdefault("U2NET_HOME", r"D:\Model LLM\u2net_cache")
 OUTPUT_DIR = BASE_DIR / "outputs"
 STICKERS_DIR = OUTPUT_DIR / "stickers"
 ANIMATED_STICKERS_DIR = OUTPUT_DIR / "animated_stickers"
+RESIZED_DIR = OUTPUT_DIR / "resized"
 SEARCH_CACHE_DIR = OUTPUT_DIR / "search_cache"
 UPLOAD_DIR = OUTPUT_DIR / "uploads"
 
-for d in (OUTPUT_DIR, STICKERS_DIR, ANIMATED_STICKERS_DIR, SEARCH_CACHE_DIR, UPLOAD_DIR):
+for d in (OUTPUT_DIR, STICKERS_DIR, ANIMATED_STICKERS_DIR, RESIZED_DIR, SEARCH_CACHE_DIR, UPLOAD_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 HF_TOKEN = os.getenv("HF_TOKEN", "").strip() or None

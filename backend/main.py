@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from backend.config import BASE_DIR, OUTPUT_DIR, SEARCH_CACHE_DIR, STICKERS_DIR
+from backend.config import BASE_DIR, OUTPUT_DIR, RESIZED_DIR, SEARCH_CACHE_DIR, STICKERS_DIR
 from backend.services.animated_sticker_service import (
     generate_animated_from_image_ai,
     generate_animated_from_image_preset,
@@ -29,6 +29,7 @@ from backend.services.data_catalog import (
 )
 from backend.services.image_scraper import search_and_download_candidates
 from backend.services.model_manager import model_manager
+from backend.services.resize_service import batch_resize_animated
 from backend.services.search_ai import expand_keywords_fast, expand_keywords_vlm, rank_similar_images
 from backend.services.sticker_service import generate_or_edit_sticker
 from backend.services.vector_sticker import generate_svg_from_prompt, render_svg_sticker
@@ -309,6 +310,110 @@ async def api_vector_sticker(
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Lỗi render SVG: {exc}")
+
+
+@app.post("/api/resize/batch")
+async def api_resize_batch(
+    files: list[UploadFile] = File(...),
+    width: int = Form(240),
+    height: int = Form(240),
+    fit_mode: str = Form("contain"),
+    output_format: str = Form("keep"),
+    rename_pattern: str = Form("{name}_{w}x{h}"),
+    start_index: int = Form(1),
+    webp_quality: int = Form(90),
+    sharpen: bool = Form(False),
+    zip_name: str = Form(""),
+):
+    payload: list[tuple[str, bytes]] = []
+    for f in files:
+        if not f.filename:
+            continue
+        raw = await f.read()
+        if raw:
+            payload.append((f.filename, raw))
+
+    if not payload:
+        raise HTTPException(status_code=400, detail="Vui lòng chọn ít nhất 1 file GIF hoặc WebP hợp lệ.")
+
+    try:
+        result = batch_resize_animated(
+            files=payload,
+            width=width,
+            height=height,
+            fit_mode=fit_mode,
+            output_format=output_format,
+            rename_pattern=rename_pattern,
+            start_index=start_index,
+            webp_quality=webp_quality,
+            sharpen=sharpen,
+            zip_name=zip_name,
+        )
+        out_paths: list[Path] = result.pop("_output_paths", [])
+        record_pipeline_run(
+            pipeline_name="batch_resize_animated",
+            model_key="pillow_lanczos",
+            prompt_raw=f"pattern:{rename_pattern} ({width}x{height} {fit_mode})",
+            params={
+                "width": width,
+                "height": height,
+                "fit_mode": fit_mode,
+                "output_format": output_format,
+                "rename_pattern": rename_pattern,
+                "start_index": start_index,
+                "webp_quality": webp_quality,
+                "sharpen": sharpen,
+            },
+            status="success",
+            elapsed_sec=result.get("elapsed_sec"),
+            output_count=int(result.get("success_count", 0)),
+            output_files=out_paths,
+            asset_type="animated_sticker",
+            collection="resized",
+            batch_id=result.get("batch_id"),
+        )
+        return result
+    except Exception as exc:
+        record_pipeline_run(
+            pipeline_name="batch_resize_animated",
+            model_key="pillow_lanczos",
+            prompt_raw=f"pattern:{rename_pattern} ({width}x{height} {fit_mode})",
+            status="failed",
+            error_message=str(exc),
+        )
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/resize/download-zip/{batch_id}")
+async def download_resize_zip(batch_id: str):
+    if not batch_id.isalnum():
+        raise HTTPException(status_code=400, detail="Invalid batch_id")
+    batch_dir = RESIZED_DIR / batch_id
+    manifest_path = batch_dir / "manifest.json"
+    if not manifest_path.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy batch resize")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    zip_filename = manifest.get("zip_filename") or f"stickers_resized_{batch_id}.zip"
+    zip_path = batch_dir / zip_filename
+    if not zip_path.exists():
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for fname in manifest.get("files", []):
+                fpath = batch_dir / fname
+                if fpath.exists():
+                    zf.write(fpath, arcname=fname)
+        buf.seek(0)
+        return StreamingResponse(
+            buf,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{zip_filename}"'},
+        )
+    return FileResponse(
+        zip_path,
+        media_type="application/zip",
+        filename=zip_filename,
+    )
 
 
 @app.get("/api/sticker/download-zip/{batch_id}")
