@@ -12,6 +12,7 @@ venv/
 
 # Generated outputs & caches
 outputs/
+stickers/
 
 # OS & IDE
 .DS_Store

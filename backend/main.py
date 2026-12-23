@@ -7,11 +7,26 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from backend.config import BASE_DIR, OUTPUT_DIR, SEARCH_CACHE_DIR, STICKERS_DIR
+from backend.services.animated_sticker_service import (
+    generate_animated_from_image_ai,
+    generate_animated_from_image_preset,
+    generate_animated_sticker,
+)
+from backend.services.data_catalog import (
+    export_assets_csv,
+    export_assets_jsonl,
+    export_runs_jsonl,
+    get_analytics_summary,
+    get_exact_duplicates,
+    query_assets,
+    record_pipeline_run,
+    scan_and_ingest_library,
+)
 from backend.services.image_scraper import search_and_download_candidates
 from backend.services.model_manager import model_manager
 from backend.services.search_ai import expand_keywords_fast, expand_keywords_vlm, rank_similar_images
@@ -108,8 +123,160 @@ async def api_sticker_generate(
             seed=seed,
             output_format=output_format,
         )
+        out_paths = [BASE_DIR / f["url"].lstrip("/") for f in result.get("files", [])]
+        record_pipeline_run(
+            pipeline_name="sticker_generate",
+            model_key=model_key,
+            prompt_raw=prompt,
+            prompt_used=result.get("prompt_used"),
+            seed=result.get("seed"),
+            params={"sizes": parsed_sizes, "remove_bg": remove_bg, "border_px": border_px, "format": output_format},
+            status="success",
+            elapsed_sec=result.get("elapsed_sec"),
+            output_count=len(out_paths),
+            output_files=out_paths,
+            asset_type="static_sticker",
+            collection="stickers",
+            batch_id=result.get("batch_id"),
+        )
         return result
     except Exception as exc:
+        record_pipeline_run(
+            pipeline_name="sticker_generate",
+            model_key=model_key,
+            prompt_raw=prompt,
+            status="failed",
+            error_message=str(exc),
+        )
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/animated/generate")
+async def api_animated_generate(
+    anim_mode: str = Form("preset"),
+    prompt: str = Form(""),
+    motion_preset: str = Form("bounce"),
+    intensity: float = Form(1.0),
+    strength: float = Form(0.50),
+    model_key: str = Form("animatediff-lightning-8step"),
+    num_frames: int = Form(12),
+    fps: float = Form(12.0),
+    output_size: int = Form(512),
+    loop_mode: str = Form("pingpong"),
+    smooth_interp: bool = Form(True),
+    remove_bg: bool = Form(True),
+    border_px: int = Form(12),
+    sharpen: bool = Form(True),
+    enhance_prompt: bool = Form(True),
+    guidance_scale: Optional[float] = Form(None),
+    seed: Optional[int] = Form(-1),
+    reference_image: Optional[UploadFile] = File(None),
+    reference_local_url: Optional[str] = Form(None),
+):
+    ref_pil: Optional[Image.Image] = None
+    if reference_image is not None and reference_image.filename:
+        raw = await reference_image.read()
+        ref_pil = Image.open(io.BytesIO(raw))
+    elif reference_local_url:
+        rel = reference_local_url.lstrip("/")
+        if rel.startswith("outputs/"):
+            candidate_path = (BASE_DIR / rel).resolve()
+            if OUTPUT_DIR.resolve() in candidate_path.parents and candidate_path.exists():
+                ref_pil = Image.open(candidate_path)
+
+    try:
+        if anim_mode == "preset":
+            if ref_pil is None:
+                raise ValueError("Vui lòng tải lên 1 ảnh sticker để chuyển thành GIF/WebP.")
+            result = generate_animated_from_image_preset(
+                image=ref_pil,
+                motion_preset=motion_preset,
+                intensity=intensity,
+                num_frames=num_frames,
+                fps=fps,
+                output_size=output_size,
+                remove_bg=remove_bg,
+                border_px=border_px,
+                sharpen=sharpen,
+            )
+        elif anim_mode == "ai_img2img":
+            if ref_pil is None:
+                raise ValueError("Vui lòng tải lên 1 ảnh mẫu để AI tạo chuyển động GIF.")
+            result = generate_animated_from_image_ai(
+                image=ref_pil,
+                prompt=prompt,
+                model_key=model_key,
+                strength=strength,
+                num_frames=num_frames,
+                fps=fps,
+                output_size=output_size,
+                loop_mode=loop_mode,
+                smooth_interp=smooth_interp,
+                remove_bg=remove_bg,
+                border_px=border_px,
+                sharpen=sharpen,
+                enhance_prompt=enhance_prompt,
+                guidance_scale=guidance_scale,
+                seed=seed,
+            )
+        else:
+            result = generate_animated_sticker(
+                prompt=prompt,
+                model_key=model_key,
+                num_frames=num_frames,
+                fps=fps,
+                output_size=output_size,
+                loop_mode=loop_mode,
+                smooth_interp=smooth_interp,
+                remove_bg=remove_bg,
+                border_px=border_px,
+                sharpen=sharpen,
+                enhance_prompt=enhance_prompt,
+                guidance_scale=guidance_scale,
+                seed=seed,
+            )
+
+        qa = result.get("qa", {})
+        out_paths = [
+            BASE_DIR / result["files"][k].lstrip("/")
+            for k in ("gif", "webp", "contact_sheet")
+            if k in result.get("files", {})
+        ]
+        record_pipeline_run(
+            pipeline_name=f"animated_{result.get('mode', anim_mode)}",
+            model_key=result.get("model"),
+            prompt_raw=prompt or f"preset:{motion_preset}",
+            prompt_used=result.get("prompt_used"),
+            seed=result.get("seed"),
+            params={
+                "motion_preset": motion_preset,
+                "intensity": intensity,
+                "strength": strength,
+                "loop_mode": loop_mode,
+                "output_size": output_size,
+                "fps": result.get("fps"),
+            },
+            status="success",
+            elapsed_sec=result.get("elapsed_sec"),
+            raw_frames=result.get("raw_frames"),
+            total_frames=result.get("total_frames"),
+            smoothness_score=qa.get("smoothness_score"),
+            bad_frames_repaired=qa.get("bad_frames_repaired"),
+            output_count=len(out_paths),
+            output_files=out_paths,
+            asset_type="animated_sticker",
+            collection="animated_stickers",
+            batch_id=result.get("batch_id"),
+        )
+        return result
+    except Exception as exc:
+        record_pipeline_run(
+            pipeline_name=f"animated_{anim_mode}",
+            model_key=model_key,
+            prompt_raw=prompt or f"preset:{motion_preset}",
+            status="failed",
+            error_message=str(exc),
+        )
         raise HTTPException(status_code=400, detail=str(exc))
 
 
@@ -251,4 +418,79 @@ async def download_search_zip(search_id: str):
         buf,
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="ai_search_{search_id}.zip"'},
+    )
+
+
+# ==================== DATA ENGINEERING CATALOG & ETL API ====================
+
+@app.get("/api/data/summary")
+async def api_data_summary():
+    return get_analytics_summary()
+
+
+@app.post("/api/data/scan")
+async def api_data_scan():
+    res = scan_and_ingest_library()
+    record_pipeline_run(
+        pipeline_name="library_etl_scan",
+        model_key="sqlite+sha256+dhash",
+        prompt_raw="scan stickers/ & outputs/",
+        status="success",
+        elapsed_sec=res["elapsed_sec"],
+        output_count=res["scanned"],
+    )
+    res["summary"] = get_analytics_summary()
+    return res
+
+
+@app.get("/api/data/assets")
+async def api_data_assets(
+    asset_type: str = "",
+    collection: str = "",
+    q: str = "",
+    only_corrupt: bool = False,
+    limit: int = 120,
+):
+    rows = query_assets(
+        asset_type=asset_type,
+        collection=collection,
+        q=q,
+        only_corrupt=only_corrupt,
+        limit=limit,
+    )
+    return {"count": len(rows), "assets": rows}
+
+
+@app.get("/api/data/duplicates")
+async def api_data_duplicates():
+    return get_exact_duplicates()
+
+
+@app.get("/api/data/export/csv")
+async def api_data_export_csv():
+    data = export_assets_csv()
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="sticker_catalog.csv"'},
+    )
+
+
+@app.get("/api/data/export/jsonl")
+async def api_data_export_jsonl():
+    data = export_assets_jsonl()
+    return Response(
+        content=data,
+        media_type="application/x-ndjson; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="sticker_catalog.jsonl"'},
+    )
+
+
+@app.get("/api/data/export/runs-jsonl")
+async def api_data_export_runs_jsonl():
+    data = export_runs_jsonl()
+    return Response(
+        content=data,
+        media_type="application/x-ndjson; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="pipeline_runs.jsonl"'},
     )

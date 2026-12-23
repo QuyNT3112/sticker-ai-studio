@@ -2,7 +2,7 @@ import gc
 import threading
 import torch
 from typing import Any, Optional
-from backend.config import HF_TOKEN, MODEL_REGISTRY, SEARCH_MODELS
+from backend.config import ANIMATED_MODELS, HF_TOKEN, MODEL_REGISTRY, SEARCH_MODELS
 
 
 class ModelManager:
@@ -21,8 +21,8 @@ class ModelManager:
     def device(self) -> str:
         return "cuda" if torch.cuda.is_available() else "cpu"
 
-    def get_system_info(self) -> dict:
-        info = {
+    def get_system_info(self) -> dict[str, Any]:
+        info: dict[str, Any] = {
             "cuda_available": torch.cuda.is_available(),
             "device": self.device,
             "gpu_name": None,
@@ -31,6 +31,7 @@ class ModelManager:
             "active_model": self._active_key,
             "hf_token_configured": bool(HF_TOKEN),
             "models": MODEL_REGISTRY,
+            "animated_models": ANIMATED_MODELS,
         }
         if torch.cuda.is_available():
             props = torch.cuda.get_device_properties(0)
@@ -61,7 +62,7 @@ class ModelManager:
                 raise ValueError(f"Unknown model key: {model_key}")
 
             cfg = MODEL_REGISTRY[model_key]
-            model_id = cfg["id"]
+            model_id = str(cfg["id"])
             dtype = torch.float16 if self.device == "cuda" else torch.float32
 
             if model_key == "sdxl-ip-adapter":
@@ -123,7 +124,7 @@ class ModelManager:
                         "Vui lòng thêm HF_TOKEN vào file .env hoặc chọn model khác (SDXL-Turbo / InstructPix2Pix)."
                     )
                 try:
-                    from diffusers import FluxKontextPipeline
+                    from diffusers import FluxKontextPipeline  # type: ignore[attr-defined]
                     from transformers import BitsAndBytesConfig as TransformersBnB
                 except ImportError as exc:
                     raise RuntimeError(
@@ -143,6 +144,124 @@ class ModelManager:
                 self._active_pipe = pipe
 
             self._active_key = model_key
+            return self._active_pipe
+
+    def get_animated_pipeline(self, model_key: str = "animatediff-lightning-8step") -> Any:
+        """Load AnimateDiff-Lightning + DreamShaper-8 for smooth offline animated stickers."""
+        cache_key = f"animated:{model_key}"
+        with self._lock:
+            if self._active_key == cache_key and self._active_pipe is not None:
+                return self._active_pipe
+
+            self.unload_heavy_model()
+
+            if model_key not in ANIMATED_MODELS:
+                raise ValueError(f"Unknown animated model key: {model_key}")
+
+            cfg = ANIMATED_MODELS[model_key]
+            dtype = torch.float16 if self.device == "cuda" else torch.float32
+
+            from diffusers import AnimateDiffPipeline, EulerDiscreteScheduler, MotionAdapter
+            from huggingface_hub import hf_hub_download
+            from safetensors.torch import load_file
+
+            adapter_cfg_path = hf_hub_download(
+                repo_id=cfg["adapter_config_repo"],
+                filename="config.json",
+            )
+            ckpt_path = hf_hub_download(
+                repo_id=cfg["lightning_repo"],
+                filename=cfg["lightning_filename"],
+            )
+
+            import json
+            from pathlib import Path
+            adapter_cfg = json.loads(Path(adapter_cfg_path).read_text(encoding="utf-8"))
+            adapter = MotionAdapter.from_config(adapter_cfg)
+            adapter.load_state_dict(load_file(ckpt_path, device="cpu"))
+            adapter = adapter.to(dtype=dtype)
+
+            pipe = AnimateDiffPipeline.from_pretrained(
+                cfg["base_id"],
+                motion_adapter=adapter,
+                torch_dtype=dtype,
+                variant="fp16" if dtype == torch.float16 else None,
+                use_safetensors=True,
+            )
+            pipe.scheduler = EulerDiscreteScheduler.from_config(
+                pipe.scheduler.config,
+                timestep_spacing="trailing",
+                beta_schedule="linear",
+            )
+            # Memory & frame-stability optimizations for RTX 3060 12GB
+            if hasattr(pipe, "enable_vae_slicing"):
+                pipe.enable_vae_slicing()
+            if hasattr(pipe, "enable_vae_tiling"):
+                pipe.enable_vae_tiling()
+            if self.device == "cuda":
+                pipe.enable_model_cpu_offload()
+
+            self._active_pipe = pipe
+            self._active_key = cache_key
+            return self._active_pipe
+
+    def get_animated_v2v_pipeline(self, model_key: str = "animatediff-lightning-8step") -> Any:
+        """Load AnimateDiffVideoToVideoPipeline reusing the same cached Lightning weights
+        for Image-to-GIF / Image-to-Animation without downloading any extra model.
+        """
+        cache_key = f"animated_v2v:{model_key}"
+        with self._lock:
+            if self._active_key == cache_key and self._active_pipe is not None:
+                return self._active_pipe
+
+            self.unload_heavy_model()
+
+            if model_key not in ANIMATED_MODELS:
+                raise ValueError(f"Unknown animated model key: {model_key}")
+
+            cfg = ANIMATED_MODELS[model_key]
+            dtype = torch.float16 if self.device == "cuda" else torch.float32
+
+            import json
+            from pathlib import Path
+            from diffusers import AnimateDiffVideoToVideoPipeline, EulerDiscreteScheduler, MotionAdapter
+            from huggingface_hub import hf_hub_download
+            from safetensors.torch import load_file
+
+            adapter_cfg_path = hf_hub_download(
+                repo_id=cfg["adapter_config_repo"],
+                filename="config.json",
+            )
+            ckpt_path = hf_hub_download(
+                repo_id=cfg["lightning_repo"],
+                filename=cfg["lightning_filename"],
+            )
+            adapter_cfg = json.loads(Path(adapter_cfg_path).read_text(encoding="utf-8"))
+            adapter = MotionAdapter.from_config(adapter_cfg)
+            adapter.load_state_dict(load_file(ckpt_path, device="cpu"))
+            adapter = adapter.to(dtype=dtype)
+
+            pipe = AnimateDiffVideoToVideoPipeline.from_pretrained(
+                cfg["base_id"],
+                motion_adapter=adapter,
+                torch_dtype=dtype,
+                variant="fp16" if dtype == torch.float16 else None,
+                use_safetensors=True,
+            )
+            pipe.scheduler = EulerDiscreteScheduler.from_config(
+                pipe.scheduler.config,
+                timestep_spacing="trailing",
+                beta_schedule="linear",
+            )
+            if hasattr(pipe, "enable_vae_slicing"):
+                pipe.enable_vae_slicing()
+            if hasattr(pipe, "enable_vae_tiling"):
+                pipe.enable_vae_tiling()
+            if self.device == "cuda":
+                pipe.enable_model_cpu_offload()
+
+            self._active_pipe = pipe
+            self._active_key = cache_key
             return self._active_pipe
 
     def get_vlm(self):

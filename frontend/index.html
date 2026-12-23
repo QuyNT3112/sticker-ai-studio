@@ -24,8 +24,10 @@
 
   <nav class="tabs">
     <button class="tab-btn active" data-tab="studio">🎨 Sticker Studio (AI Diffusion)</button>
+    <button class="tab-btn" data-tab="animated">🎬 Sticker Chuyển Động (Offline AI)</button>
     <button class="tab-btn" data-tab="vector">📐 2D Code Sticker (Đồ hoạ Vector)</button>
     <button class="tab-btn" data-tab="search">🔍 AI Visual Search (Pinterest &amp; Lọc ảnh mẫu)</button>
+    <button class="tab-btn" data-tab="data">📊 Data Pipeline &amp; Catalog</button>
   </nav>
 
   <main class="container">
@@ -144,7 +146,164 @@
       </div>
     </section>
 
-    <!-- TAB 2: 2D CODE STICKER -->
+    <!-- TAB 2: ANIMATED STICKER -->
+    <section id="tab-animated" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. Tạo GIF / WebP Chuyển Động (Từ Ảnh hoặc Prompt)</h2>
+
+          <div class="field">
+            <label>Chế độ tạo GIF / Sticker động</label>
+            <select id="anim-mode">
+              <option value="preset" selected>📸 Ảnh → GIF mượt (Giữ 100% ảnh gốc, ~2 giây, 0 frame lỗi)</option>
+              <option value="ai_img2img">🤖 Ảnh → GIF bằng AI (AnimateDiff chuyển động theo prompt)</option>
+              <option value="text">✨ Chữ → GIF bằng AI (AnimateDiff tạo mới từ prompt)</option>
+            </select>
+            <small class="hint" id="anim-mode-hint">Tải ảnh sticker tĩnh lên, chọn kiểu chuyển động mượt mà (nhún nhảy, lắc lư, đập nhẹ...) — giữ nguyên 100% nét gốc.</small>
+          </div>
+
+          <div class="field" id="anim-image-group">
+            <label>Ảnh Sticker Đầu Vào (PNG / JPG / WebP)</label>
+            <div class="dropzone" id="anim-dropzone">
+              <input type="file" id="anim-ref-file" accept="image/*" hidden />
+              <div id="anim-ref-empty">
+                <p>Kéo thả ảnh vào đây hoặc <strong>chọn tệp</strong></p>
+                <span>Hệ thống tự tách nền (tuỳ chọn), giữ nét sắc và xuất GIF/WebP lặp vô tận</span>
+              </div>
+              <div id="anim-ref-preview-wrap" class="preview-wrap hidden">
+                <img id="anim-ref-preview" alt="Animated Input" />
+                <button type="button" id="anim-ref-clear" class="btn-danger-sm">Xoá ảnh</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="anim-preset-group">
+            <div class="field">
+              <label>Kiểu chuyển động mượt (Seamless Loop 100%)</label>
+              <select id="anim-motion-preset">
+                <option value="bounce" selected>🦘 Nhún nhảy (Bounce + Squash &amp; Stretch)</option>
+                <option value="sway">🌊 Lắc lư dễ thương (Sway)</option>
+                <option value="pulse">💖 Đập nhẹ / Phóng to thu nhỏ (Pulse)</option>
+                <option value="float">☁️ Trôi nổi bồng bềnh (Float)</option>
+                <option value="wave">👋 Nghiêng vẫy nhẹ (Wave)</option>
+                <option value="wiggle">😄 Rung lắc tinh nghịch (Wiggle)</option>
+                <option value="spin_pop">✨ Xoay nhẹ &amp; Bật nảy (Spin Pop)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Cường độ chuyển động: <span id="anim-intensity-val">1.0</span>x</label>
+              <input type="range" id="anim-intensity" min="0.3" max="1.8" step="0.1" value="1.0" />
+            </div>
+          </div>
+
+          <div id="anim-ai-group" class="hidden">
+            <div class="field">
+              <label>Model AI Chuyển Động (lưu trên ổ D:\Model LLM)</label>
+              <select id="anim-model">
+                <option value="animatediff-lightning-8step">AnimateDiff-Lightning 8-step + DreamShaper-8 (Mượt, Offline, ~12s)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label>Prompt mô tả chuyển động (Hỗ trợ Tiếng Việt &amp; Tiếng Anh)</label>
+              <textarea id="anim-prompt" rows="3" placeholder="Ví dụ: vẫy tay chào vui vẻ, mỉm cười nhẹ nhàng, đôi tai rung nhẹ..."></textarea>
+              <div class="chips" id="anim-presets">
+                <button type="button" class="chip" data-prompt="vẫy tay chào vui vẻ, mỉm cười nhẹ nhàng, tai hơi rung nhẹ">👋 Vẫy tay nhẹ</button>
+                <button type="button" class="chip" data-prompt="cô bé chibi mặc áo len đỏ nhảy nhẹ vui sướng, cười tươi">🎉 Nhảy vui sướng</button>
+                <button type="button" class="chip" data-prompt="người bánh gừng noel dễ thương lắc lư trái phải và nháy mắt">🍪 Bánh gừng lắc lư</button>
+                <button type="button" class="chip" data-prompt="trái tim hoạt hình màu đỏ đập nhẹ nhàng phát sáng lấp lánh">💖 Trái tim đập</button>
+                <button type="button" class="chip" data-prompt="chú cún corgi chibi cười tươi và vẫy đuôi liên tục">🐶 Corgi vẫy đuôi</button>
+              </div>
+            </div>
+
+            <div class="field" id="anim-strength-wrap">
+              <label>Mức biến đổi AI (Strength): <span id="anim-strength-val">0.50</span> <small class="muted">(Thấp = bám sát ảnh gốc hơn)</small></label>
+              <input type="range" id="anim-strength" min="0.30" max="0.80" step="0.05" value="0.50" />
+            </div>
+          </div>
+
+          <div class="row-3">
+            <div class="field">
+              <label>Số frame gốc</label>
+              <select id="anim-num-frames">
+                <option value="8">8 frame (Gọn)</option>
+                <option value="12" selected>12 frame (Khuyên dùng)</option>
+                <option value="16">16 frame (Rất mượt)</option>
+                <option value="20">20 frame</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Tốc độ (FPS)</label>
+              <input type="number" id="anim-fps" min="4" max="24" value="14" />
+            </div>
+            <div class="field">
+              <label>Kích thước xuất</label>
+              <select id="anim-size">
+                <option value="256">256×256</option>
+                <option value="384">384×384</option>
+                <option value="512" selected>512×512</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row-2" id="anim-loop-row">
+            <div class="field">
+              <label>Chế độ lặp (Loop mượt)</label>
+              <select id="anim-loop-mode">
+                <option value="pingpong" selected>Ping-Pong (Mượt 100%, không khựng)</option>
+                <option value="crossfade">Crossfade (Hoà trộn đầu-cuối)</option>
+                <option value="forward">Forward (Giữ nguyên chiều gốc)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Viền trắng Sticker: <span id="anim-border-val">12</span>px</label>
+              <input type="range" id="anim-border-px" min="0" max="24" value="12" />
+            </div>
+          </div>
+
+          <div class="toggles">
+            <label id="anim-interp-wrap"><input type="checkbox" id="anim-smooth-interp" checked /> Nội suy quang học (x2 độ mượt, chống vấp)</label>
+            <label><input type="checkbox" id="anim-remove-bg" checked /> Tách nền (Transparent)</label>
+            <label><input type="checkbox" id="anim-sharpen" checked /> Làm nét nhẹ</label>
+            <label id="anim-enhance-wrap"><input type="checkbox" id="anim-enhance" checked /> Tối ưu prompt Sticker</label>
+          </div>
+
+          <details class="advanced" id="anim-advanced-wrap">
+            <summary>Tuỳ chỉnh nâng cao AI (Seed / Guidance)</summary>
+            <div class="row-2">
+              <div class="field">
+                <label>Guidance Scale (mặc định 1.8 cho 8-step)</label>
+                <input type="number" id="anim-guidance" min="1.0" max="4.0" step="0.1" value="1.8" />
+              </div>
+              <div class="field">
+                <label>Seed (-1 = ngẫu nhiên)</label>
+                <input type="number" id="anim-seed" value="-1" />
+              </div>
+            </div>
+          </details>
+
+          <button id="btn-anim-generate" class="btn-primary">🎬 Tạo GIF / WebP Chuyển Động</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>2. Kết quả GIF / WebP Chuyển Động</h2>
+            <div class="anim-actions hidden" id="anim-download-bar">
+              <a id="btn-anim-gif" class="btn-secondary" href="#" download>⬇ GIF</a>
+              <a id="btn-anim-webp" class="btn-secondary" href="#" download>⬇ WebP</a>
+              <a id="btn-anim-zip" class="btn-secondary" href="#" download>📦 Frames (.ZIP)</a>
+            </div>
+          </div>
+          <div id="anim-status" class="status-box hidden"></div>
+          <div id="anim-qa-box" class="qa-box hidden"></div>
+          <div id="anim-results">
+            <div class="empty-state">Tải 1 ảnh sticker tĩnh lên bên trái để chuyển thành GIF/WebP mượt mà nền trong suốt ngay lập tức, kèm bảng kiểm tra keyframes.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: 2D CODE STICKER -->
     <section id="tab-vector" class="tab-panel">
       <div class="grid-2">
         <div class="card">
@@ -249,6 +408,88 @@
         <div id="search-status" class="status-box hidden"></div>
         <div id="search-results" class="search-grid">
           <div class="empty-state">Nhập từ khoá hoặc tải ảnh mẫu lên để AI tự mở rộng từ khoá, quét Pinterest/Web và lọc ra những ảnh giống nhất.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: DATA PIPELINE & CATALOG -->
+    <section id="tab-data" class="tab-panel">
+      <div class="card mb-16">
+        <div class="card-header">
+          <div>
+            <h2>📊 Data Engineering — Asset Catalog, ETL &amp; Lineage</h2>
+            <p class="subtitle">Quản lý dữ liệu tập trung bằng SQLite (WAL), kiểm tra toàn vẹn file, phát hiện trùng lặp (SHA-256 / dHash) và theo dõi lịch sử pipeline.</p>
+          </div>
+          <div class="anim-actions">
+            <button id="btn-data-scan" class="btn-primary" style="width:auto; padding:8px 14px;">🔄 Quét &amp; Nạp ETL</button>
+            <a class="btn-secondary" href="/api/data/export/csv" download>⬇ CSV</a>
+            <a class="btn-secondary" href="/api/data/export/jsonl" download>⬇ JSONL</a>
+            <a class="btn-secondary" href="/api/data/export/runs-jsonl" download>⬇ Runs Log</a>
+          </div>
+        </div>
+        <div id="data-status" class="status-box hidden"></div>
+        <div class="kpi-grid" id="data-kpis">
+          <div class="kpi-card"><span>Tổng tài sản</span><strong id="kpi-total">-</strong></div>
+          <div class="kpi-card"><span>Sticker động</span><strong id="kpi-anim">-</strong></div>
+          <div class="kpi-card"><span>Dung lượng</span><strong id="kpi-mb">-</strong></div>
+          <div class="kpi-card"><span>File trùng (SHA-256)</span><strong id="kpi-dups">-</strong></div>
+          <div class="kpi-card"><span>Có thể tiết kiệm</span><strong id="kpi-reclaim">-</strong></div>
+          <div class="kpi-card"><span>File lỗi / Hỏng</span><strong id="kpi-corrupt">-</strong></div>
+        </div>
+      </div>
+
+      <div class="grid-2 mb-16">
+        <div class="card">
+          <h2>🗂️ Phân bổ theo Collection / Bộ Sticker</h2>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Collection</th><th>Loại</th><th>Số file</th><th>Động</th><th>MB</th></tr></thead>
+              <tbody id="tbl-collections"><tr><td colspan="5" class="muted">Chưa có dữ liệu — bấm "Quét &amp; Nạp ETL".</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>⚡ Hiệu năng &amp; Chất lượng Pipeline</h2>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Pipeline</th><th>Model</th><th>Lần chạy</th><th>TB (s)</th><th>Độ mượt</th><th>Sửa lỗi</th></tr></thead>
+              <tbody id="tbl-pipeline-stats"><tr><td colspan="6" class="muted">Chưa ghi nhận lần chạy nào.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mb-16">
+        <div class="card-header">
+          <h2>🔎 Kho Tài Sản Đã Lập Chỉ Mục (Asset Catalog)</h2>
+          <div class="anim-actions">
+            <select id="data-filter-type" style="width:auto;">
+              <option value="">Tất cả loại</option>
+              <option value="library_sticker">Library Sticker</option>
+              <option value="static_sticker">Static Sticker</option>
+              <option value="animated_sticker">Animated Sticker</option>
+              <option value="dataset_asset">Dataset Asset</option>
+            </select>
+            <input type="text" id="data-search-q" placeholder="Tìm tên file / collection / SHA-256..." style="width:240px;" />
+            <button id="btn-data-filter" class="btn-secondary">Lọc</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>File</th><th>Collection</th><th>Loại</th><th>Định dạng</th><th>Kích thước</th><th>Frame</th><th>KB</th><th>SHA-256</th><th>Trạng thái</th></tr></thead>
+            <tbody id="tbl-assets"><tr><td colspan="9" class="muted">Đang tải...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>🧾 Nhật Ký Thực Thi Pipeline (Recent Runs Lineage)</h2>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Thời gian (UTC)</th><th>Pipeline</th><th>Model</th><th>Prompt</th><th>Trạng thái</th><th>Thời gian (s)</th><th>Frame</th><th>Độ mượt</th></tr></thead>
+            <tbody id="tbl-recent-runs"><tr><td colspan="8" class="muted">Chưa có log chạy pipeline.</td></tr></tbody>
+          </table>
         </div>
       </div>
     </section>

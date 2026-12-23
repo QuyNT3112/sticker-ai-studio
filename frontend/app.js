@@ -8,6 +8,9 @@ $$(".tab-btn").forEach((btn) => {
     $$(".tab-panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
     $(`#tab-${btn.dataset.tab}`).classList.add("active");
+    if (btn.dataset.tab === "data") {
+      loadDataDashboard();
+    }
   });
 });
 
@@ -201,6 +204,152 @@ $("#btn-generate").addEventListener("click", async () => {
   }
 });
 
+// Animated Sticker / Image-to-GIF (Preset + Offline AnimateDiff-Lightning)
+setupDropzone(
+  "#anim-dropzone",
+  "#anim-ref-file",
+  "#anim-ref-empty",
+  "#anim-ref-preview-wrap",
+  "#anim-ref-preview",
+  "#anim-ref-clear"
+);
+
+const ANIM_MODE_HINTS = {
+  preset: "Tải ảnh sticker tĩnh lên, chọn kiểu chuyển động mượt mà (nhún nhảy, lắc lư, đập nhẹ...) — giữ nguyên 100% nét gốc.",
+  ai_img2img: "Tải ảnh lên + mô tả chuyển động. AI (AnimateDiff-Lightning) sẽ tạo chuyển động mới tự nhiên từ ảnh mẫu.",
+  text: "Tạo sticker chuyển động hoàn toàn mới từ prompt chữ bằng AnimateDiff-Lightning offline.",
+};
+
+function updateAnimModeUI() {
+  const mode = $("#anim-mode").value;
+  $("#anim-mode-hint").textContent = ANIM_MODE_HINTS[mode] || "";
+  $("#anim-image-group").classList.toggle("hidden", mode === "text");
+  $("#anim-preset-group").classList.toggle("hidden", mode !== "preset");
+  $("#anim-ai-group").classList.toggle("hidden", mode === "preset");
+  $("#anim-strength-wrap").classList.toggle("hidden", mode !== "ai_img2img");
+  $("#anim-interp-wrap").classList.toggle("hidden", mode === "preset");
+  $("#anim-enhance-wrap").classList.toggle("hidden", mode === "preset");
+  $("#anim-advanced-wrap").classList.toggle("hidden", mode === "preset");
+}
+$("#anim-mode").addEventListener("change", updateAnimModeUI);
+updateAnimModeUI();
+
+$("#anim-border-px").addEventListener("input", (e) => ($("#anim-border-val").textContent = e.target.value));
+$("#anim-intensity").addEventListener("input", (e) => ($("#anim-intensity-val").textContent = Number(e.target.value).toFixed(1)));
+$("#anim-strength").addEventListener("input", (e) => ($("#anim-strength-val").textContent = Number(e.target.value).toFixed(2)));
+$$("#anim-presets .chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    $("#anim-prompt").value = chip.dataset.prompt;
+  });
+});
+
+$("#btn-anim-generate").addEventListener("click", async () => {
+  const mode = $("#anim-mode").value;
+  const prompt = $("#anim-prompt").value.trim();
+  const refFile = $("#anim-ref-file").files[0];
+
+  if ((mode === "preset" || mode === "ai_img2img") && !refFile) {
+    alert("Vui lòng tải lên 1 ảnh sticker để tạo GIF / WebP!");
+    return;
+  }
+  if (mode === "text" && !prompt) {
+    alert("Vui lòng nhập prompt mô tả sticker chuyển động!");
+    return;
+  }
+
+  const fd = new FormData();
+  fd.append("anim_mode", mode);
+  fd.append("prompt", prompt);
+  fd.append("motion_preset", $("#anim-motion-preset").value);
+  fd.append("intensity", $("#anim-intensity").value);
+  fd.append("strength", $("#anim-strength").value);
+  fd.append("model_key", $("#anim-model").value);
+  fd.append("num_frames", $("#anim-num-frames").value);
+  fd.append("fps", $("#anim-fps").value);
+  fd.append("output_size", $("#anim-size").value);
+  fd.append("loop_mode", $("#anim-loop-mode").value);
+  fd.append("smooth_interp", $("#anim-smooth-interp").checked);
+  fd.append("remove_bg", $("#anim-remove-bg").checked);
+  fd.append("border_px", $("#anim-border-px").value);
+  fd.append("sharpen", $("#anim-sharpen").checked);
+  fd.append("enhance_prompt", $("#anim-enhance").checked);
+  fd.append("guidance_scale", $("#anim-guidance").value);
+  fd.append("seed", $("#anim-seed").value);
+  if (refFile && mode !== "text") {
+    fd.append("reference_image", refFile);
+  }
+
+  const btn = $("#btn-anim-generate");
+  const status = $("#anim-status");
+  const qaBox = $("#anim-qa-box");
+  const dlBar = $("#anim-download-bar");
+  btn.disabled = true;
+  dlBar.classList.add("hidden");
+  qaBox.classList.add("hidden");
+  status.className = "status-box";
+  status.textContent = mode === "preset"
+    ? "⏳ Đang tách nền, tạo chuyển động mượt và xuất GIF/WebP..."
+    : "⏳ Đang tạo chuyển động bằng AnimateDiff-Lightning trên GPU, kiểm tra frame lỗi & làm mượt quang học...";
+  status.classList.remove("hidden");
+
+  try {
+    const res = await fetch("/api/animated/generate", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Lỗi tạo sticker chuyển động");
+
+    const qa = data.qa || {};
+    status.textContent = `✅ Hoàn tất trong ${data.elapsed_sec}s | ${data.raw_frames} frame gốc → ${data.total_frames} frame mượt @ ${data.fps} FPS | Chế độ: ${data.mode}`;
+
+    qaBox.className = "qa-box";
+    qaBox.innerHTML = `
+      <span>🛡️ Độ mượt chuyển động: <strong>${qa.smoothness_score ?? 100}/100</strong></span>
+      <span>🔧 Frame lỗi đã tự sửa: <strong>${qa.bad_frames_repaired ?? 0}</strong></span>
+      <span>📊 Sai khác TB/Max: <strong>${qa.mean_frame_diff ?? 0} / ${qa.max_frame_diff ?? 0}</strong></span>
+    `;
+    qaBox.classList.remove("hidden");
+
+    $("#btn-anim-gif").href = data.files.gif;
+    $("#btn-anim-webp").href = data.files.webp;
+    $("#btn-anim-zip").href = data.files.frames_zip;
+    dlBar.classList.remove("hidden");
+
+    $("#anim-results").innerHTML = `
+      <div class="anim-preview-grid">
+        <div class="sticker-card">
+          <div class="img-box checkerboard" style="height: 280px;">
+            <img src="${data.files.gif}?t=${Date.now()}" alt="Animated GIF" />
+          </div>
+          <div class="meta">
+            <strong>GIF động (Tương thích cao)</strong>
+            <span>${data.total_frames} frame</span>
+          </div>
+        </div>
+        <div class="sticker-card">
+          <div class="img-box checkerboard" style="height: 280px;">
+            <img src="${data.files.webp}?t=${Date.now()}" alt="Animated WebP" />
+          </div>
+          <div class="meta">
+            <strong>WebP động (RGBA mượt)</strong>
+            <span>${data.output_size}×${data.output_size}px</span>
+          </div>
+        </div>
+      </div>
+      <div class="sticker-card mt-12">
+        <div class="meta"><strong>Bảng kiểm tra Keyframes (Contact Sheet)</strong><span>Không vấp / không frame lỗi</span></div>
+        <div class="checkerboard" style="padding: 10px; text-align: center;">
+          <img src="${data.files.contact_sheet}?t=${Date.now()}" alt="Keyframes Contact Sheet" style="max-width: 100%; border-radius: 6px;" />
+        </div>
+      </div>
+    `;
+    refreshSystemInfo();
+  } catch (err) {
+    status.className = "status-box error";
+    status.textContent = `❌ ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // 2D Vector Code Sticker
 $$("#vec-presets .chip").forEach((chip) => {
   chip.addEventListener("click", () => {
@@ -352,66 +501,122 @@ $("#btn-search").addEventListener("click", async () => {
   }
 });
 
-// 2D Vector Code Sticker
-$$("#vec-presets .chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    $("#vec-prompt").value = chip.dataset.prompt;
-    $("#vec-svg-code").value = "";
-  });
-});
-
-async function runVectorSticker(useCodeOnly) {
-  const prompt = $("#vec-prompt").value.trim();
-  const svgCode = useCodeOnly ? $("#vec-svg-code").value.trim() : "";
-  if (!useCodeOnly && !prompt) {
-    alert("Vui lòng nhập yêu cầu đồ hoạ 2D!");
-    return;
-  }
-  if (useCodeOnly && !svgCode) {
-    alert("Ô mã SVG đang trống!");
-    return;
-  }
-
-  const fd = new FormData();
-  fd.append("prompt", prompt);
-  fd.append("svg_code", svgCode);
-  fd.append("sizes", $("#vec-sizes").value || "512,1024");
-  fd.append("border_px", $("#vec-border").value || "16");
-
-  const status = $("#vec-status");
-  status.className = "status-box";
-  status.textContent = "⏳ Đang render đồ hoạ 2D Vector...";
-  status.classList.remove("hidden");
-
+// ==================== DATA PIPELINE & CATALOG ====================
+async function loadDataDashboard() {
   try {
-    const res = await fetch("/api/vector/sticker", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Lỗi render SVG");
+    const res = await fetch("/api/data/summary");
+    const s = await res.json();
+    $("#kpi-total").textContent = s.total_assets;
+    $("#kpi-anim").textContent = s.animated_assets;
+    $("#kpi-mb").textContent = `${s.total_mb} MB`;
+    $("#kpi-dups").textContent = `${s.duplicate_files} (${s.duplicate_groups} nhóm)`;
+    $("#kpi-reclaim").textContent = `${s.reclaimable_mb} MB`;
+    $("#kpi-corrupt").textContent = s.corrupt_assets;
 
-    $("#vec-svg-code").value = data.svg_code;
-    status.textContent = `✅ Hoàn tất trong ${data.elapsed_sec}s! Bạn có thể sửa trực tiếp mã SVG bên trái rồi bấm "Render từ Code đang sửa".`;
-    $("#btn-vec-zip").href = `/api/sticker/download-zip/${data.batch_id}`;
-    $("#btn-vec-zip").classList.remove("hidden");
+    const colBody = $("#tbl-collections");
+    colBody.innerHTML = s.by_collection.length
+      ? s.by_collection
+          .map(
+            (c) => `<tr>
+              <td><strong>${c.collection}</strong></td>
+              <td>${c.asset_type}</td>
+              <td>${c.count}</td>
+              <td>${c.animated_count}</td>
+              <td>${c.size_mb}</td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="5" class="muted">Chưa có dữ liệu — bấm "Quét &amp; Nạp ETL".</td></tr>`;
 
-    $("#vec-results").innerHTML = data.files
-      .map(
-        (f) => `
-      <div class="sticker-card">
-        <div class="img-box checkerboard">
-          <img src="${f.url}" alt="${f.size}x${f.size}" />
-        </div>
-        <div class="meta">
-          <strong>${f.size}×${f.size}px</strong>
-          <a class="btn-secondary" href="${f.url}" download="${f.filename}">⬇ Tải về</a>
-        </div>
-      </div>`
-      )
-      .join("");
+    const psBody = $("#tbl-pipeline-stats");
+    psBody.innerHTML = s.pipeline_stats.length
+      ? s.pipeline_stats
+          .map(
+            (p) => `<tr>
+              <td><strong>${p.pipeline_name}</strong></td>
+              <td>${p.model_key}</td>
+              <td>${p.success_runs}/${p.total_runs}</td>
+              <td>${p.avg_elapsed_sec ?? "-"}</td>
+              <td>${p.avg_smoothness ?? "-"}</td>
+              <td>${p.total_repaired_frames}</td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="6" class="muted">Chưa ghi nhận lần chạy nào.</td></tr>`;
+
+    const runsBody = $("#tbl-recent-runs");
+    runsBody.innerHTML = s.recent_runs.length
+      ? s.recent_runs
+          .map(
+            (r) => `<tr>
+              <td>${(r.created_at || "").replace("T", " ").slice(0, 19)}</td>
+              <td><strong>${r.pipeline_name}</strong></td>
+              <td>${r.model_key || "-"}</td>
+              <td title="${(r.prompt_raw || "").replace(/"/g, "&quot;")}">${(r.prompt_raw || "-").slice(0, 38)}</td>
+              <td class="${r.status === "success" ? "tag-ok" : "tag-err"}">${r.status}</td>
+              <td>${r.elapsed_sec ?? "-"}</td>
+              <td>${r.total_frames ?? r.output_count ?? "-"}</td>
+              <td>${r.smoothness_score ?? "-"}</td>
+            </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="8" class="muted">Chưa có log chạy pipeline.</td></tr>`;
+
+    await loadCatalogAssets();
   } catch (err) {
-    status.className = "status-box error";
-    status.textContent = `❌ ${err.message}`;
+    console.error("Failed to load data dashboard:", err);
   }
 }
 
-$("#btn-vec-gen").addEventListener("click", () => runVectorSticker(false));
-$("#btn-vec-render").addEventListener("click", () => runVectorSticker(true));
+async function loadCatalogAssets() {
+  const type = $("#data-filter-type").value;
+  const q = $("#data-search-q").value.trim();
+  const params = new URLSearchParams({ limit: "100" });
+  if (type) params.set("asset_type", type);
+  if (q) params.set("q", q);
+
+  const res = await fetch(`/api/data/assets?${params.toString()}`);
+  const data = await res.json();
+  const body = $("#tbl-assets");
+  body.innerHTML = data.assets.length
+    ? data.assets
+        .map(
+          (a) => `<tr>
+            <td><strong>${a.filename}</strong></td>
+            <td>${a.collection}</td>
+            <td>${a.asset_type}</td>
+            <td>${(a.format || "-").toUpperCase()}</td>
+            <td>${a.width}×${a.height}</td>
+            <td>${a.n_frames}</td>
+            <td>${(a.file_size_bytes / 1024).toFixed(1)}</td>
+            <td><code>${(a.sha256 || "").slice(0, 10)}</code></td>
+            <td class="${a.is_corrupt ? "tag-err" : "tag-ok"}">${a.is_corrupt ? "LỖI" : "OK"}</td>
+          </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="9" class="muted">Không tìm thấy tài sản nào khớp bộ lọc.</td></tr>`;
+}
+
+$("#btn-data-filter").addEventListener("click", loadCatalogAssets);
+$("#data-filter-type").addEventListener("change", loadCatalogAssets);
+
+$("#btn-data-scan").addEventListener("click", async () => {
+  const btn = $("#btn-data-scan");
+  const status = $("#data-status");
+  btn.disabled = true;
+  status.className = "status-box";
+  status.textContent = "⏳ Đang chạy ETL: quét toàn bộ thư mục stickers/ & outputs/, kiểm tra toàn vẹn & tính SHA-256 / dHash...";
+  status.classList.remove("hidden");
+  try {
+    const res = await fetch("/api/data/scan", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Lỗi ETL scan");
+    status.textContent = `✅ Hoàn tất ETL trong ${data.elapsed_sec}s | Đã lập chỉ mục: ${data.scanned} file | Hỏng: ${data.corrupt} | Dọn bản ghi cũ: ${data.pruned_stale}`;
+    await loadDataDashboard();
+  } catch (err) {
+    status.className = "status-box error";
+    status.textContent = `❌ ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
