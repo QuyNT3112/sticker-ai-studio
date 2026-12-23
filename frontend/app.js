@@ -308,9 +308,21 @@ $("#btn-anim-generate").addEventListener("click", async () => {
     `;
     qaBox.classList.remove("hidden");
 
-    $("#btn-anim-gif").href = data.files.gif;
-    $("#btn-anim-webp").href = data.files.webp;
-    $("#btn-anim-zip").href = data.files.frames_zip;
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+    const label = (data.motion_preset || data.mode || "sticker").replace(/[^a-zA-Z0-9_-]+/g, "_");
+    const baseName = `sticker_${label}_${data.batch_id}_${stamp}`;
+
+    const gifLink = $("#btn-anim-gif");
+    const webpLink = $("#btn-anim-webp");
+    const zipLink = $("#btn-anim-zip");
+    gifLink.href = data.files.gif;
+    gifLink.setAttribute("download", `${baseName}.gif`);
+    webpLink.href = data.files.webp;
+    webpLink.setAttribute("download", `${baseName}.webp`);
+    zipLink.href = data.files.frames_zip;
+    zipLink.setAttribute("download", `${baseName}_frames.zip`);
     dlBar.classList.remove("hidden");
 
     $("#anim-results").innerHTML = `
