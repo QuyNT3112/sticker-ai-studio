@@ -580,17 +580,35 @@ def generate_animated_sticker(
     }
 
 
+def _tight_alpha_bbox(rgba: Image.Image, alpha_threshold: int = 40) -> Optional[tuple[int, int, int, int]]:
+    """Compute tight bounding box ignoring faint halo/dust pixels (alpha <= threshold)."""
+    alpha = np.asarray(rgba.split()[3], dtype=np.uint8)
+    ys, xs = np.where(alpha > alpha_threshold)
+    if xs.size == 0 or ys.size == 0:
+        return rgba.getbbox()
+    return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+
+
 def _prepare_rgba_sticker_subject(
     image: Image.Image,
     remove_bg: bool = True,
     border_px: int = 12,
     canvas_size: int = 512,
-    padding_ratio: float = 0.16,
+    padding_ratio: float = 0.06,
 ) -> Image.Image:
-    """Prepare a single crisp transparent RGBA sticker centered with breathing room
-    so motion transforms (bounce/sway/pulse/float/wiggle) never clip at edges.
+    """Prepare a single crisp transparent RGBA sticker centered with balanced breathing room
+    so the character stays large & bold while motion transforms never clip at edges.
     """
-    if remove_bg:
+    # If uploaded image already has genuine transparency, preserve its clean original alpha
+    rgba = image.convert("RGBA")
+    has_existing_alpha = False
+    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+        alpha_arr = np.asarray(rgba.split()[3], dtype=np.uint8)
+        transparent_ratio = float(np.mean(alpha_arr < 245))
+        if transparent_ratio > 0.05:
+            has_existing_alpha = True
+
+    if not has_existing_alpha and remove_bg:
         from rembg import remove
 
         session = _get_rembg_session()
@@ -603,15 +621,13 @@ def _prepare_rgba_sticker_subject(
             rgba = out_bytes.convert("RGBA")
         else:
             rgba = Image.fromarray(np.asarray(out_bytes, dtype=np.uint8)).convert("RGBA")
-    else:
-        rgba = image.convert("RGBA")
 
-    bbox = rgba.getbbox()
+    bbox = _tight_alpha_bbox(rgba, alpha_threshold=40)
     if bbox:
         rgba = rgba.crop(bbox)
 
     # Add white die-cut sticker border BEFORE centering into motion canvas
-    if border_px > 0 and remove_bg:
+    if border_px > 0 and remove_bg and not has_existing_alpha:
         pad = border_px + 6
         w, h = rgba.size
         tmp = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
@@ -622,11 +638,11 @@ def _prepare_rgba_sticker_subject(
         border_layer = Image.new("RGBA", tmp.size, (255, 255, 255, 255))
         border_layer.putalpha(dilated)
         rgba = Image.alpha_composite(border_layer, tmp)
-        b2 = rgba.getbbox()
+        b2 = _tight_alpha_bbox(rgba, alpha_threshold=40)
         if b2:
             rgba = rgba.crop(b2)
 
-    # Fit inside canvas_size with safe motion margin
+    # Fit inside canvas_size tightly while keeping safe margin for motion (extra top headroom for bounce)
     inner = max(64, round(canvas_size * (1.0 - 2.0 * padding_ratio)))
     w, h = rgba.size
     scale = inner / float(max(w, h, 1))
@@ -635,7 +651,8 @@ def _prepare_rgba_sticker_subject(
     resized = rgba.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
     canvas = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
-    canvas.paste(resized, ((canvas_size - new_w) // 2, (canvas_size - new_h) // 2), resized)
+    y_offset = min(canvas_size - new_h, (canvas_size - new_h) // 2 + round(canvas_size * 0.03))
+    canvas.paste(resized, ((canvas_size - new_w) // 2, max(0, y_offset)), resized)
     return canvas
 
 
@@ -711,7 +728,7 @@ def generate_animated_from_image_preset(
         remove_bg=remove_bg,
         border_px=border_px,
         canvas_size=output_size,
-        padding_ratio=0.15,
+        padding_ratio=0.095,
     )
 
     frames: list[Image.Image] = []
