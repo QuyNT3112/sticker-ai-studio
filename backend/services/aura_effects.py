@@ -486,9 +486,22 @@ def generate_aura_frames(
     contour_pts = _extract_contour_points(alpha_u8, max_points=120)
     palette = _resolve_palette(aura_color)
 
+    base_aura = aura_type.replace("_blink", "")
+    is_blink = aura_type.endswith("_blink")
+
     frames: list[Image.Image] = []
     for i in range(num_frames):
-        if aura_type == "aura_electric":
+        if is_blink:
+            # Rhythmic seamless on/off strobe: 2–3 crisp flashes per loop cycle
+            # Even cycles ON (aura bursting), odd cycles OFF (clean character)
+            phase = (i / float(num_frames)) * 3.0
+            is_on = (phase % 1.0) < 0.5
+            if not is_on:
+                off_im = subject.convert("RGBA").copy()
+                frames.append(off_im)
+                continue
+
+        if base_aura == "aura_electric":
             frames.append(
                 _render_electric_frame(
                     subject_rgba=rgba,

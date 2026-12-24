@@ -725,7 +725,7 @@ def generate_animated_from_image_preset(
     border_px = max(0, min(28, border_px))
     k = max(0.3, min(1.8, intensity))
 
-    is_aura = motion_preset in ("aura_saiyan", "aura_electric")
+    is_aura = motion_preset in ("aura_saiyan", "aura_electric", "aura_saiyan_blink", "aura_electric_blink")
     subject = _prepare_rgba_sticker_subject(
         image=image,
         remove_bg=remove_bg,
