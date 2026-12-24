@@ -12,6 +12,7 @@ import torch
 from PIL import Image, ImageFilter, ImageOps
 
 from backend.config import ANIMATED_MODELS, ANIMATED_STICKERS_DIR
+from backend.services.aura_effects import generate_aura_frames
 from backend.services.model_manager import model_manager
 from backend.services.postprocess import _get_rembg_session
 from backend.services.prompt_utils import optimize_prompt_for_diffusion
@@ -712,9 +713,10 @@ def generate_animated_from_image_preset(
     remove_bg: bool = True,
     border_px: int = 12,
     sharpen: bool = True,
+    aura_color: str = "gold",
 ) -> dict:
     """Create a buttery-smooth, 100% seamless, zero-glitch GIF/WebP from a static image
-    using physics-inspired closed-loop motion presets. Preserves 100% of original art.
+    using physics-inspired closed-loop motion presets or energy aura effects.
     """
     t0 = time.time()
     num_frames = max(8, min(32, num_frames))
@@ -723,82 +725,93 @@ def generate_animated_from_image_preset(
     border_px = max(0, min(28, border_px))
     k = max(0.3, min(1.8, intensity))
 
+    is_aura = motion_preset in ("aura_saiyan", "aura_electric")
     subject = _prepare_rgba_sticker_subject(
         image=image,
         remove_bg=remove_bg,
         border_px=border_px,
         canvas_size=output_size,
-        padding_ratio=0.095,
+        padding_ratio=0.145 if is_aura else 0.095,
     )
 
-    frames: list[Image.Image] = []
-    for i in range(num_frames):
-        # Closed-loop phase t in [0, 2*pi) -> guaranteed 100% seamless loop
-        theta = 2.0 * math.pi * (i / float(num_frames))
-        s = math.sin(theta)
-        c = math.cos(theta)
-        s2 = math.sin(2.0 * theta)
-
-        dx = dy = angle = 0.0
-        sx = sy = 1.0
-        pivot_y = 0.5
-
-        if motion_preset == "bounce":
-            # Smooth squash & stretch parabolic bounce anchored near feet
-            hop = abs(s)
-            dy = -output_size * 0.075 * k * hop
-            squash = 0.06 * k * (1.0 - 2.0 * hop)
-            sx = 1.0 + squash
-            sy = 1.0 - squash
-            pivot_y = 0.85
-        elif motion_preset == "sway":
-            angle = 8.5 * k * s
-            dx = output_size * 0.025 * k * s
-            dy = -output_size * 0.012 * k * (1.0 - c)
-            pivot_y = 0.82
-        elif motion_preset == "pulse":
-            scale = 1.0 + 0.08 * k * (0.5 - 0.5 * c) + 0.03 * k * max(0.0, s2)
-            sx = sy = scale
-            pivot_y = 0.5
-        elif motion_preset == "float":
-            dy = -output_size * 0.045 * k * s
-            angle = 3.2 * k * math.sin(theta + math.pi * 0.25)
-            pivot_y = 0.5
-        elif motion_preset == "wiggle":
-            angle = 7.0 * k * s2
-            dx = output_size * 0.018 * k * s
-            sx = 1.0 + 0.025 * k * c
-            sy = 1.0 - 0.025 * k * c
-            pivot_y = 0.72
-        elif motion_preset == "wave":
-            # Cute waving tilt pivoted at the bottom center
-            angle = 11.0 * k * s
-            sx = 1.0 + 0.02 * k * abs(s)
-            sy = 1.0 - 0.015 * k * abs(s)
-            pivot_y = 0.90
-        elif motion_preset == "spin_pop":
-            angle = 10.0 * k * s
-            pop = 1.0 + 0.07 * k * (0.5 - 0.5 * math.cos(2.0 * theta))
-            sx = sy = pop
-            dy = -output_size * 0.035 * k * abs(s)
-            pivot_y = 0.6
-        else:
-            # Default fallback: gentle float
-            dy = -output_size * 0.045 * k * s
-            angle = 3.0 * k * c
-
-        frames.append(
-            _apply_sticker_transform(
-                subject,
-                dx=dx,
-                dy=dy,
-                angle_deg=angle,
-                scale_x=sx,
-                scale_y=sy,
-                pivot_y_ratio=pivot_y,
-                sharpen=sharpen,
-            )
+    if is_aura:
+        frames = generate_aura_frames(
+            subject=subject,
+            aura_type=motion_preset,
+            aura_color=aura_color,
+            num_frames=num_frames,
+            intensity=k,
+            sharpen=sharpen,
         )
+    else:
+        frames = []
+        for i in range(num_frames):
+            # Closed-loop phase t in [0, 2*pi) -> guaranteed 100% seamless loop
+            theta = 2.0 * math.pi * (i / float(num_frames))
+            s = math.sin(theta)
+            c = math.cos(theta)
+            s2 = math.sin(2.0 * theta)
+
+            dx = dy = angle = 0.0
+            sx = sy = 1.0
+            pivot_y = 0.5
+
+            if motion_preset == "bounce":
+                # Smooth squash & stretch parabolic bounce anchored near feet
+                hop = abs(s)
+                dy = -output_size * 0.075 * k * hop
+                squash = 0.06 * k * (1.0 - 2.0 * hop)
+                sx = 1.0 + squash
+                sy = 1.0 - squash
+                pivot_y = 0.85
+            elif motion_preset == "sway":
+                angle = 8.5 * k * s
+                dx = output_size * 0.025 * k * s
+                dy = -output_size * 0.012 * k * (1.0 - c)
+                pivot_y = 0.82
+            elif motion_preset == "pulse":
+                scale = 1.0 + 0.08 * k * (0.5 - 0.5 * c) + 0.03 * k * max(0.0, s2)
+                sx = sy = scale
+                pivot_y = 0.5
+            elif motion_preset == "float":
+                dy = -output_size * 0.045 * k * s
+                angle = 3.2 * k * math.sin(theta + math.pi * 0.25)
+                pivot_y = 0.5
+            elif motion_preset == "wiggle":
+                angle = 7.0 * k * s2
+                dx = output_size * 0.018 * k * s
+                sx = 1.0 + 0.025 * k * c
+                sy = 1.0 - 0.025 * k * c
+                pivot_y = 0.72
+            elif motion_preset == "wave":
+                # Cute waving tilt pivoted at the bottom center
+                angle = 11.0 * k * s
+                sx = 1.0 + 0.02 * k * abs(s)
+                sy = 1.0 - 0.015 * k * abs(s)
+                pivot_y = 0.90
+            elif motion_preset == "spin_pop":
+                angle = 10.0 * k * s
+                pop = 1.0 + 0.07 * k * (0.5 - 0.5 * math.cos(2.0 * theta))
+                sx = sy = pop
+                dy = -output_size * 0.035 * k * abs(s)
+                pivot_y = 0.6
+            else:
+                # Default fallback: gentle float
+                dy = -output_size * 0.045 * k * s
+                angle = 3.0 * k * c
+
+            frames.append(
+                _apply_sticker_transform(
+                    subject,
+                    dx=dx,
+                    dy=dy,
+                    angle_deg=angle,
+                    scale_x=sx,
+                    scale_y=sy,
+                    pivot_y_ratio=pivot_y,
+                    sharpen=sharpen,
+                )
+            )
 
     # Measure smoothness score for transparent QA reporting
     np_frames = [_pil_to_rgb_np(im.convert("RGB")) for im in frames]

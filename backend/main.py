@@ -157,6 +157,7 @@ async def api_animated_generate(
     anim_mode: str = Form("preset"),
     prompt: str = Form(""),
     motion_preset: str = Form("bounce"),
+    aura_color: str = Form("gold"),
     intensity: float = Form(1.0),
     strength: float = Form(0.50),
     model_key: str = Form("animatediff-lightning-8step"),
@@ -199,6 +200,7 @@ async def api_animated_generate(
                 remove_bg=remove_bg,
                 border_px=border_px,
                 sharpen=sharpen,
+                aura_color=aura_color,
             )
         elif anim_mode == "ai_img2img":
             if ref_pil is None:

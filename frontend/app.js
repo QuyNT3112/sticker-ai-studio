@@ -230,8 +230,16 @@ function updateAnimModeUI() {
   $("#anim-interp-wrap").classList.toggle("hidden", mode === "preset");
   $("#anim-enhance-wrap").classList.toggle("hidden", mode === "preset");
   $("#anim-advanced-wrap").classList.toggle("hidden", mode === "preset");
+  updateAnimAuraColorUI();
+}
+function updateAnimAuraColorUI() {
+  const mode = $("#anim-mode").value;
+  const preset = $("#anim-motion-preset").value;
+  const isAura = mode === "preset" && (preset === "aura_saiyan" || preset === "aura_electric");
+  $("#anim-aura-color-wrap").classList.toggle("hidden", !isAura);
 }
 $("#anim-mode").addEventListener("change", updateAnimModeUI);
+$("#anim-motion-preset").addEventListener("change", updateAnimAuraColorUI);
 updateAnimModeUI();
 
 $("#anim-border-px").addEventListener("input", (e) => ($("#anim-border-val").textContent = e.target.value));
@@ -261,6 +269,7 @@ $("#btn-anim-generate").addEventListener("click", async () => {
   fd.append("anim_mode", mode);
   fd.append("prompt", prompt);
   fd.append("motion_preset", $("#anim-motion-preset").value);
+  fd.append("aura_color", $("#anim-aura-color").value);
   fd.append("intensity", $("#anim-intensity").value);
   fd.append("strength", $("#anim-strength").value);
   fd.append("model_key", $("#anim-model").value);
