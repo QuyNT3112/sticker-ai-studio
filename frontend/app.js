@@ -235,7 +235,7 @@ function updateAnimModeUI() {
 function updateAnimAuraColorUI() {
   const mode = $("#anim-mode").value;
   const preset = $("#anim-motion-preset").value;
-  const isAura = mode === "preset" && ["aura_saiyan", "aura_electric", "aura_saiyan_blink", "aura_electric_blink"].includes(preset);
+  const isAura = mode === "preset" && ["aura_saiyan", "aura_electric", "aura_sphere", "aura_saiyan_blink", "aura_electric_blink", "aura_sphere_blink"].includes(preset);
   $("#anim-aura-color-wrap").classList.toggle("hidden", !isAura);
 }
 $("#anim-mode").addEventListener("change", updateAnimModeUI);

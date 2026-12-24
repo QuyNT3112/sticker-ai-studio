@@ -465,6 +465,143 @@ def _render_electric_frame(
     return out_im
 
 
+def _render_sphere_frame(
+    subject_rgba: np.ndarray,
+    bbox: tuple[int, int, int, int],
+    frame_idx: int,
+    num_frames: int,
+    palette: tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]],
+    intensity: float,
+    sharpen: bool,
+) -> Image.Image:
+    h, w = subject_rgba.shape[:2]
+    x0, y0, x1, y1 = bbox
+    cx = (x0 + x1) * 0.5
+    cy = (y0 + y1) * 0.5
+    char_w = max(32.0, float(x1 - x0))
+    char_h = max(32.0, float(y1 - y0))
+
+    theta = 2.0 * math.pi * (frame_idx / float(num_frames))
+    pulse = 0.5 + 0.5 * math.sin(theta * 2.0)
+    outer_rgb, mid_rgb, core_rgb = palette
+
+    # Sphere radius comfortably enclosing character while staying inside canvas
+    base_r = max(char_w, char_h) * 0.56
+    max_r = min(cx, cy, w - cx, h - cy) - 6.0
+    radius = max(24.0, min(base_r, max_r)) * (0.97 + 0.04 * intensity * pulse)
+
+    yy, xx = np.ogrid[:h, :w]
+    dx_g = xx.astype(np.float32) - cx
+    dy_g = yy.astype(np.float32) - cy
+    dist = np.sqrt(dx_g * dx_g + dy_g * dy_g)
+    r_norm = dist / max(1.0, radius)
+
+    # 1. Translucent spherical energy dome (Fresnel rim + soft inner haze + subtle energy swirl)
+    inside = np.clip((1.0 - r_norm) * 4.5, 0.0, 1.0)
+    rim_ring = np.exp(-((r_norm - 0.96) ** 2) / (2.0 * 0.055 * 0.055))
+    outer_halo = np.exp(-((np.maximum(0.0, r_norm - 0.96)) ** 2) / (2.0 * 0.10 * 0.10)) * (r_norm >= 0.90)
+    angle_grid = np.arctan2(dy_g, dx_g)
+    swirl = 0.80 + 0.20 * np.sin(angle_grid * 3.0 + theta * 2.0 + r_norm * 5.0)
+
+    back_energy = np.clip(
+        inside * 0.24 * (0.85 + 0.15 * intensity)
+        + rim_ring * 0.88 * swirl
+        + outer_halo * 0.52,
+        0.0,
+        1.0,
+    )
+    back_rgba = _colorize_intensity_layer(back_energy, outer_rgb, mid_rgb, core_rgb, alpha_scale=0.95)
+
+    # 2. Orbiting tilted energy rings (back & front halves) + orbiting sparks
+    back_ring_g = np.zeros((h, w), dtype=np.uint8)
+    back_ring_c = np.zeros((h, w), dtype=np.uint8)
+    front_ring_g = np.zeros((h, w), dtype=np.uint8)
+    front_ring_c = np.zeros((h, w), dtype=np.uint8)
+
+    ring_thick = max(2, round(w * 0.0055 * (0.85 + 0.2 * intensity)))
+    for ring_idx, (tilt_deg, rx_mul, ry_mul, speed_mul) in enumerate(((-22.0, 1.12, 0.36, 1.0), (24.0, 1.06, 0.32, -1.0))):
+        tilt = math.radians(tilt_deg)
+        cos_t, sin_t = math.cos(tilt), math.sin(tilt)
+        rx = min(max_r + 2.0, radius * rx_mul)
+        ry = radius * ry_mul
+        segs = 48
+        pts_back: list[tuple[float, float]] = []
+        pts_front: list[tuple[float, float]] = []
+        for s_i in range(segs + 1):
+            a = (2.0 * math.pi * s_i / segs) + theta * speed_mul
+            lx = rx * math.cos(a)
+            ly = ry * math.sin(a)
+            px = cx + lx * cos_t - ly * sin_t
+            py = cy + lx * sin_t + ly * cos_t
+            if math.sin(a) >= 0.0:
+                pts_front.append((px, py))
+                if len(pts_back) >= 2:
+                    _stamp_polyline(back_ring_g, back_ring_c, pts_back, ring_thick + 2, max(1, ring_thick - 1))
+                pts_back = []
+            else:
+                pts_back.append((px, py))
+                if len(pts_front) >= 2:
+                    _stamp_polyline(front_ring_g, front_ring_c, pts_front, ring_thick + 2, max(1, ring_thick - 1))
+                pts_front = []
+        if len(pts_back) >= 2:
+            _stamp_polyline(back_ring_g, back_ring_c, pts_back, ring_thick + 2, max(1, ring_thick - 1))
+        if len(pts_front) >= 2:
+            _stamp_polyline(front_ring_g, front_ring_c, pts_front, ring_thick + 2, max(1, ring_thick - 1))
+
+        # Orbiting energy motes along each ring
+        for m_i in range(3):
+            a = theta * speed_mul + (2.0 * math.pi * m_i / 3.0) + ring_idx * 0.9
+            lx = rx * math.cos(a)
+            ly = ry * math.sin(a)
+            mx = int(cx + lx * cos_t - ly * sin_t)
+            my = int(cy + lx * sin_t + ly * cos_t)
+            mrad = max(2, round(w * 0.010))
+            if 2 <= mx < w - 2 and 2 <= my < h - 2:
+                tg = front_ring_g if math.sin(a) >= 0.0 else back_ring_g
+                tc = front_ring_c if math.sin(a) >= 0.0 else back_ring_c
+                cv2.circle(tg, (mx, my), mrad + 2, 255, -1, lineType=cv2.LINE_AA)
+                cv2.circle(tc, (mx, my), mrad, 255, -1, lineType=cv2.LINE_AA)
+
+    back_ring_e = np.clip(
+        cv2.GaussianBlur(back_ring_g.astype(np.float32) / 255.0, (0, 0), sigmaX=max(2.0, w * 0.008)) * 0.85
+        + (back_ring_c.astype(np.float32) / 255.0),
+        0.0,
+        1.0,
+    )
+    back_ring_rgba = _colorize_intensity_layer(back_ring_e, outer_rgb, mid_rgb, core_rgb, alpha_scale=0.9)
+
+    # 3. Foreground subtle crisp rim arc + upper-left energy specular sheen
+    rim_front = np.exp(-((r_norm - 0.97) ** 2) / (2.0 * 0.025 * 0.025)) * 0.72
+    spec_mask = np.exp(-((dx_g + radius * 0.38) ** 2 + (dy_g + radius * 0.42) ** 2) / (2.0 * (radius * 0.24) ** 2))
+    spec_mask *= np.clip((1.0 - r_norm) * 5.0, 0.0, 1.0) * 0.28
+
+    front_ring_e = np.clip(
+        cv2.GaussianBlur(front_ring_g.astype(np.float32) / 255.0, (0, 0), sigmaX=max(2.0, w * 0.008)) * 0.88
+        + (front_ring_c.astype(np.float32) / 255.0)
+        + rim_front * 0.55
+        + spec_mask,
+        0.0,
+        1.0,
+    )
+    front_rgba = _colorize_intensity_layer(front_ring_e, outer_rgb, mid_rgb, core_rgb, alpha_scale=0.88)
+
+    # Gentle hover inside the energy orb
+    dy = -h * 0.015 * intensity * math.sin(theta)
+    shifted_subject = _apply_micro_shift(subject_rgba, dx=0.0, dy=dy, scale=1.0)
+
+    combined = _additive_rgba(back_rgba, back_ring_rgba)
+    combined = _composite_rgba(combined, shifted_subject)
+    combined = _additive_rgba(combined, front_rgba)
+
+    out_im = Image.fromarray(combined, mode="RGBA")
+    if sharpen:
+        r, g, b, a = out_im.split()
+        rgb = Image.merge("RGB", (r, g, b)).filter(ImageFilter.UnsharpMask(radius=0.7, percent=104, threshold=2))
+        r2, g2, b2 = rgb.split()
+        out_im = Image.merge("RGBA", (r2, g2, b2, a))
+    return out_im
+
+
 def generate_aura_frames(
     subject: Image.Image,
     aura_type: str = "aura_saiyan",
@@ -506,6 +643,18 @@ def generate_aura_frames(
                 _render_electric_frame(
                     subject_rgba=rgba,
                     contour_pts=contour_pts,
+                    bbox=bbox,
+                    frame_idx=i,
+                    num_frames=num_frames,
+                    palette=palette,
+                    intensity=intensity,
+                    sharpen=sharpen,
+                )
+            )
+        elif base_aura == "aura_sphere":
+            frames.append(
+                _render_sphere_frame(
+                    subject_rgba=rgba,
                     bbox=bbox,
                     frame_idx=i,
                     num_frames=num_frames,
