@@ -733,6 +733,7 @@ def generate_animated_from_image_preset(
         "aura_shockwave",
         "aura_sparkle",
         "aura_rainbow",
+        "aura_water",
         "aura_saiyan_blink",
         "aura_electric_blink",
         "aura_sphere_blink",
@@ -740,6 +741,7 @@ def generate_animated_from_image_preset(
         "aura_shockwave_blink",
         "aura_sparkle_blink",
         "aura_rainbow_blink",
+        "aura_water_blink",
     )
     subject = _prepare_rgba_sticker_subject(
         image=image,

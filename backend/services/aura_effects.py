@@ -894,6 +894,108 @@ def _render_rainbow_frame(
     return out_im
 
 
+def _render_water_frame(
+    subject_rgba: np.ndarray,
+    bbox: tuple[int, int, int, int],
+    frame_idx: int,
+    num_frames: int,
+    palette: tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]],
+    intensity: float,
+    sharpen: bool,
+) -> Image.Image:
+    h, w = subject_rgba.shape[:2]
+    x0, y0, x1, y1 = bbox
+    cx = (x0 + x1) * 0.5
+    char_w = max(32.0, float(x1 - x0))
+    char_h = max(32.0, float(y1 - y0))
+
+    theta = 2.0 * math.pi * (frame_idx / float(num_frames))
+    outer_rgb, mid_rgb, core_rgb = palette
+    alpha_u8 = subject_rgba[..., 3]
+
+    # Soft aquatic mist halo behind character
+    sil_glow = _build_silhouette_glow(alpha_u8, max(6, round(w * 0.022)), max(5.0, w * 0.028)) * 0.62
+
+    # Build a smooth circular/rounded water basin mask spanning lower half around character
+    wave_left = max(4.0, cx - char_w * 0.80)
+    wave_right = min(w - 5.0, cx + char_w * 0.80)
+    xs = np.arange(w, dtype=np.float32)
+    u = np.clip((xs - wave_left) / max(1.0, wave_right - wave_left), 0.0, 1.0)
+    edge_taper = np.maximum(0.0, np.sin(u * math.pi)) ** 0.75
+
+    # Back rolling wave curve (slightly higher)
+    amp_b = max(4.0, char_h * 0.048 * (0.75 + 0.35 * intensity))
+    y_base_b = y1 - char_h * 0.24
+    crest_b = y_base_b - edge_taper * amp_b * (0.55 + 0.45 * np.sin(u * 4.0 * math.pi - theta))
+
+    # Front rolling wave curve (lower, sweeping opposite phase)
+    amp_f = max(4.0, char_h * 0.055 * (0.75 + 0.35 * intensity))
+    y_base_f = y1 - char_h * 0.14
+    crest_f = y_base_f - edge_taper * amp_f * (0.55 + 0.45 * np.sin(u * 4.0 * math.pi + theta + 1.2))
+
+    # Rounded bottom boundary of wave splash envelope
+    bottom_curve = y1 + char_h * 0.07 * edge_taper
+
+    yy_grid = np.arange(h, dtype=np.float32)[:, None]
+    x_in = ((xs >= wave_left) & (xs <= wave_right))[None, :]
+
+    # Back wave body & bright foam line
+    in_back = x_in & (yy_grid >= crest_b[None, :]) & (yy_grid <= bottom_curve[None, :])
+    depth_b = np.clip((yy_grid - crest_b[None, :]) / max(1.0, char_h * 0.26), 0.0, 1.0)
+    foam_b = np.exp(-((yy_grid - crest_b[None, :]) ** 2) / (2.0 * max(1.6, w * 0.008) ** 2)) * x_in * edge_taper[None, :]
+    back_wave_e = np.where(in_back, (0.38 + 0.30 * (1.0 - depth_b)) * edge_taper[None, :], 0.0)
+    back_e = np.clip(sil_glow * 0.72 + back_wave_e + foam_b * 0.85, 0.0, 1.0)
+    back_rgba = _colorize_intensity_layer(back_e, outer_rgb, mid_rgb, core_rgb, alpha_scale=0.94)
+
+    # Front wave body + crisp shimmering foam crest + water droplets/bubbles
+    in_front = x_in & (yy_grid >= crest_f[None, :]) & (yy_grid <= bottom_curve[None, :])
+    depth_f = np.clip((yy_grid - crest_f[None, :]) / max(1.0, char_h * 0.20), 0.0, 1.0)
+    foam_f = np.exp(-((yy_grid - crest_f[None, :]) ** 2) / (2.0 * max(1.5, w * 0.007) ** 2)) * x_in * edge_taper[None, :]
+    front_wave_e = np.where(in_front, (0.28 + 0.32 * (1.0 - depth_f)) * edge_taper[None, :], 0.0)
+
+    drop_glow = np.zeros((h, w), dtype=np.uint8)
+    drop_core = np.zeros((h, w), dtype=np.uint8)
+    rng = random.Random(314)
+    for _ in range(14):
+        px_norm = rng.uniform(-0.62, 0.62)
+        phase_off = rng.uniform(0.0, 1.0)
+        rad = max(2, round(w * rng.uniform(0.007, 0.015)))
+        life = ((frame_idx / float(num_frames)) + phase_off) % 1.0
+        px = int(cx + px_norm * char_w * 1.15 + math.sin(life * 2.0 * math.pi + px_norm * 5.0) * w * 0.012)
+        py = int(y1 - life * (char_h * 0.92))
+        fade = math.sin(life * math.pi)
+        if 3 <= px < w - 3 and 3 <= py < h - 3 and fade > 0.15:
+            val = int(255 * fade)
+            cv2.circle(drop_glow, (px, py), rad + 2, val, -1, lineType=cv2.LINE_AA)
+            cv2.circle(drop_core, (px, py), rad, int(val * 0.9), max(1, rad // 2), lineType=cv2.LINE_AA)
+
+    front_e = np.clip(
+        front_wave_e
+        + foam_f * 0.96
+        + cv2.GaussianBlur(drop_glow.astype(np.float32) / 255.0, (0, 0), sigmaX=max(1.8, w * 0.007)) * 0.65
+        + (drop_core.astype(np.float32) / 255.0) * 0.9,
+        0.0,
+        1.0,
+    )
+    front_rgba = _colorize_intensity_layer(front_e, outer_rgb, mid_rgb, core_rgb, alpha_scale=0.86)
+
+    # Gentle bobbing motion on the waves
+    dy = -h * 0.016 * intensity * math.sin(theta)
+    dx = w * 0.010 * intensity * math.cos(theta)
+    shifted = _apply_micro_shift(subject_rgba, dx=dx, dy=dy, scale=1.0)
+
+    combined = _composite_rgba(back_rgba, shifted)
+    combined = _composite_rgba(combined, front_rgba)
+
+    out_im = Image.fromarray(combined, mode="RGBA")
+    if sharpen:
+        r, g, b, a = out_im.split()
+        rgb = Image.merge("RGB", (r, g, b)).filter(ImageFilter.UnsharpMask(radius=0.7, percent=104, threshold=2))
+        r2, g2, b2 = rgb.split()
+        out_im = Image.merge("RGBA", (r2, g2, b2, a))
+    return out_im
+
+
 def generate_aura_frames(
     subject: Image.Image,
     aura_type: str = "aura_saiyan",
@@ -999,6 +1101,18 @@ def generate_aura_frames(
                     bbox=bbox,
                     frame_idx=i,
                     num_frames=num_frames,
+                    intensity=intensity,
+                    sharpen=sharpen,
+                )
+            )
+        elif base_aura == "aura_water":
+            frames.append(
+                _render_water_frame(
+                    subject_rgba=rgba,
+                    bbox=bbox,
+                    frame_idx=i,
+                    num_frames=num_frames,
+                    palette=palette,
                     intensity=intensity,
                     sharpen=sharpen,
                 )
