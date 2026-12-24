@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from backend.config import BASE_DIR, OUTPUT_DIR, RESIZED_DIR, SEARCH_CACHE_DIR, STICKERS_DIR
+from backend.config import BASE_DIR, EXTRACTED_FRAMES_DIR, OUTPUT_DIR, RESIZED_DIR, SEARCH_CACHE_DIR, STICKERS_DIR
 from backend.services.animated_sticker_service import (
     generate_animated_from_image_ai,
     generate_animated_from_image_preset,
@@ -27,6 +27,7 @@ from backend.services.data_catalog import (
     record_pipeline_run,
     scan_and_ingest_library,
 )
+from backend.services.frame_extractor_service import extract_frames_to_zip
 from backend.services.image_scraper import search_and_download_candidates
 from backend.services.model_manager import model_manager
 from backend.services.resize_service import batch_resize_animated
@@ -397,6 +398,92 @@ async def download_resize_zip(batch_id: str):
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     zip_filename = manifest.get("zip_filename") or f"stickers_resized_{batch_id}.zip"
+    zip_path = batch_dir / zip_filename
+    if not zip_path.exists():
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for fname in manifest.get("files", []):
+                fpath = batch_dir / fname
+                if fpath.exists():
+                    zf.write(fpath, arcname=fname)
+        buf.seek(0)
+        return StreamingResponse(
+            buf,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{zip_filename}"'},
+        )
+    return FileResponse(
+        zip_path,
+        media_type="application/zip",
+        filename=zip_filename,
+    )
+
+
+@app.post("/api/frames/extract")
+async def api_frames_extract(
+    file: UploadFile = File(...),
+    output_format: str = Form("png"),
+    every_n: int = Form(1),
+    max_frames: int = Form(300),
+    name_prefix: str = Form(""),
+):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Vui lòng chọn file GIF, WebP hoặc MP4.")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="File tải lên rỗng.")
+
+    try:
+        result = extract_frames_to_zip(
+            filename=file.filename,
+            raw_bytes=raw,
+            output_format=output_format,
+            every_n=every_n,
+            max_frames=max_frames,
+            name_prefix=name_prefix,
+        )
+        record_pipeline_run(
+            pipeline_name="extract_frames_zip",
+            model_key="pillow+opencv",
+            prompt_raw=f"{file.filename} (fmt={output_format}, every_n={every_n})",
+            params={
+                "source_format": result.get("source_format"),
+                "output_format": output_format,
+                "every_n": every_n,
+                "max_frames": max_frames,
+                "width": result.get("width"),
+                "height": result.get("height"),
+            },
+            status="success",
+            elapsed_sec=result.get("elapsed_sec"),
+            raw_frames=result.get("total_source_frames"),
+            total_frames=result.get("extracted_count"),
+            output_count=int(result.get("extracted_count", 0)),
+            batch_id=result.get("batch_id"),
+        )
+        return result
+    except Exception as exc:
+        record_pipeline_run(
+            pipeline_name="extract_frames_zip",
+            model_key="pillow+opencv",
+            prompt_raw=f"{file.filename}",
+            status="failed",
+            error_message=str(exc),
+        )
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/frames/download-zip/{batch_id}")
+async def download_extracted_frames_zip(batch_id: str):
+    if not batch_id.isalnum():
+        raise HTTPException(status_code=400, detail="Invalid batch_id")
+    batch_dir = EXTRACTED_FRAMES_DIR / batch_id
+    manifest_path = batch_dir / "manifest.json"
+    if not manifest_path.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy batch tách frame")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    zip_filename = manifest.get("zip_filename") or f"frames_{batch_id}.zip"
     zip_path = batch_dir / zip_filename
     if not zip_path.exists():
         buf = io.BytesIO()

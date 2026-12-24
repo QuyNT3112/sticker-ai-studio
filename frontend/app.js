@@ -642,6 +642,151 @@ $("#btn-resize-run").addEventListener("click", async () => {
   }
 });
 
+// ==================== EXTRACT FRAMES (GIF / WebP / MP4) ====================
+let extractSelectedFile = null;
+let extractPreviewUrl = null;
+let extractAllFrames = [];
+
+function clearExtractSelection() {
+  if (extractPreviewUrl) {
+    URL.revokeObjectURL(extractPreviewUrl);
+    extractPreviewUrl = null;
+  }
+  extractSelectedFile = null;
+  $("#extract-file").value = "";
+  $("#extract-preview-img").src = "";
+  $("#extract-preview-img").classList.add("hidden");
+  const vid = $("#extract-preview-vid");
+  vid.pause();
+  vid.removeAttribute("src");
+  vid.load();
+  vid.classList.add("hidden");
+  $("#extract-file-meta").textContent = "";
+  $("#extract-preview-wrap").classList.add("hidden");
+  $("#extract-empty").classList.remove("hidden");
+}
+
+function showExtractFile(file) {
+  if (!file) return;
+  if (extractPreviewUrl) URL.revokeObjectURL(extractPreviewUrl);
+  extractSelectedFile = file;
+  extractPreviewUrl = URL.createObjectURL(file);
+
+  const isVideo = /\.(mp4|mov|m4v|webm)$/i.test(file.name) || (file.type || "").startsWith("video/");
+  const imgEl = $("#extract-preview-img");
+  const vidEl = $("#extract-preview-vid");
+  if (isVideo) {
+    imgEl.classList.add("hidden");
+    vidEl.src = extractPreviewUrl;
+    vidEl.classList.remove("hidden");
+  } else {
+    vidEl.pause();
+    vidEl.classList.add("hidden");
+    imgEl.src = extractPreviewUrl;
+    imgEl.classList.remove("hidden");
+  }
+  $("#extract-file-meta").textContent = `${file.name} • ${formatBytes(file.size)}`;
+  $("#extract-empty").classList.add("hidden");
+  $("#extract-preview-wrap").classList.remove("hidden");
+}
+
+const extractDz = $("#extract-dropzone");
+const extractInp = $("#extract-file");
+extractDz.addEventListener("click", (e) => {
+  if (e.target !== $("#extract-clear")) extractInp.click();
+});
+extractDz.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  extractDz.classList.add("dragover");
+});
+extractDz.addEventListener("dragleave", () => extractDz.classList.remove("dragover"));
+extractDz.addEventListener("drop", (e) => {
+  e.preventDefault();
+  extractDz.classList.remove("dragover");
+  if (e.dataTransfer.files.length) showExtractFile(e.dataTransfer.files[0]);
+});
+extractInp.addEventListener("change", () => {
+  if (extractInp.files.length) showExtractFile(extractInp.files[0]);
+});
+$("#extract-clear").addEventListener("click", (e) => {
+  e.stopPropagation();
+  clearExtractSelection();
+});
+
+function renderExtractFramesGrid(frames, limit) {
+  const shown = limit ? frames.slice(0, limit) : frames;
+  const grid = $("#extract-results");
+  grid.innerHTML = shown
+    .map(
+      (f) => `
+    <div class="sticker-card">
+      <div class="img-box checkerboard" style="height:160px;">
+        <img src="${f.url}" alt="${escapeHtml(f.filename)}" loading="lazy" />
+      </div>
+      <div class="meta">
+        <strong title="${escapeHtml(f.filename)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px;">#${f.index} • ${escapeHtml(f.filename)}</strong>
+        <a class="btn-secondary" href="${f.url}" download="${escapeHtml(f.filename)}">⬇</a>
+      </div>
+    </div>`
+    )
+    .join("");
+
+  const moreWrap = $("#extract-more-wrap");
+  if (limit && frames.length > limit) {
+    $("#btn-extract-show-all").textContent = `Hiện tất cả ${frames.length} frame (đang hiện ${limit})`;
+    moreWrap.classList.remove("hidden");
+  } else {
+    moreWrap.classList.add("hidden");
+  }
+}
+
+$("#btn-extract-show-all").addEventListener("click", () => {
+  renderExtractFramesGrid(extractAllFrames, 0);
+});
+
+$("#btn-extract-run").addEventListener("click", async () => {
+  if (!extractSelectedFile) {
+    alert("Vui lòng chọn file GIF, WebP động hoặc MP4!");
+    return;
+  }
+
+  const fd = new FormData();
+  fd.append("file", extractSelectedFile, extractSelectedFile.name);
+  fd.append("output_format", $("#extract-format").value);
+  fd.append("every_n", $("#extract-every-n").value || "1");
+  fd.append("max_frames", $("#extract-max-frames").value || "300");
+  fd.append("name_prefix", $("#extract-prefix").value.trim());
+
+  const btn = $("#btn-extract-run");
+  const status = $("#extract-status");
+  const zipBtn = $("#btn-extract-zip");
+  btn.disabled = true;
+  zipBtn.classList.add("hidden");
+  $("#extract-more-wrap").classList.add("hidden");
+  status.className = "status-box";
+  status.textContent = "⏳ Đang tách frame và đóng gói file ZIP...";
+  status.classList.remove("hidden");
+
+  try {
+    const res = await fetch("/api/frames/extract", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Lỗi tách frame");
+
+    extractAllFrames = data.frames || [];
+    status.textContent = `✅ Hoàn tất trong ${data.elapsed_sec}s | ${data.source_format.toUpperCase()} ${data.width}×${data.height}px (${data.duration_sec}s @ ${data.fps} FPS) | Đã tách ${data.extracted_count}/${data.total_source_frames} frame → ${data.zip_filename} (${formatBytes(data.zip_bytes)})`;
+    zipBtn.href = data.zip_url;
+    zipBtn.setAttribute("download", data.zip_filename);
+    zipBtn.classList.remove("hidden");
+
+    renderExtractFramesGrid(extractAllFrames, 60);
+  } catch (err) {
+    status.className = "status-box error";
+    status.textContent = `❌ ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // 2D Vector Code Sticker
 $$("#vec-presets .chip").forEach((chip) => {
   chip.addEventListener("click", () => {

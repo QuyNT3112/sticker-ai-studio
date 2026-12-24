@@ -26,6 +26,7 @@
     <button class="tab-btn active" data-tab="studio">🎨 Sticker Studio (AI Diffusion)</button>
     <button class="tab-btn" data-tab="animated">🎬 Sticker Chuyển Động (Offline AI)</button>
     <button class="tab-btn" data-tab="resize">📦 Resize &amp; Đổi tên (Batch GIF/WebP)</button>
+    <button class="tab-btn" data-tab="extract">🎞️ Tách Frame (GIF/WebP/MP4)</button>
     <button class="tab-btn" data-tab="vector">📐 2D Code Sticker (Đồ hoạ Vector)</button>
     <button class="tab-btn" data-tab="search">🔍 AI Visual Search (Pinterest &amp; Lọc ảnh mẫu)</button>
     <button class="tab-btn" data-tab="data">📊 Data Pipeline &amp; Catalog</button>
@@ -435,7 +436,75 @@
       </div>
     </section>
 
-    <!-- TAB 4: 2D CODE STICKER -->
+    <!-- TAB 4: EXTRACT FRAMES (GIF / WebP / MP4) -->
+    <section id="tab-extract" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. Tải lên GIF / WebP động / MP4</h2>
+
+          <div class="field">
+            <div class="dropzone" id="extract-dropzone">
+              <input type="file" id="extract-file" accept=".gif,.webp,.mp4,.mov,.webm,image/gif,image/webp,video/mp4,video/webm" hidden />
+              <div id="extract-empty">
+                <p>Kéo thả <strong>.GIF / .WebP động / .MP4</strong> vào đây hoặc <strong>bấm để chọn</strong></p>
+                <span>Tách toàn bộ các frame ảnh sắc nét, giữ nền trong suốt (với GIF/WebP) và đóng gói .ZIP tải về</span>
+              </div>
+              <div id="extract-preview-wrap" class="preview-wrap hidden">
+                <img id="extract-preview-img" alt="Preview" class="hidden" />
+                <video id="extract-preview-vid" class="hidden" controls muted loop style="max-height:180px;max-width:100%;border-radius:8px;"></video>
+                <div id="extract-file-meta" class="hint" style="margin:0;"></div>
+                <button type="button" id="extract-clear" class="btn-danger-sm">Xoá file</button>
+              </div>
+            </div>
+          </div>
+
+          <h2 style="margin-top: 8px;">2. Tuỳ chọn tách frame</h2>
+          <div class="row-2">
+            <div class="field">
+              <label>Định dạng ảnh frame xuất ra</label>
+              <select id="extract-format">
+                <option value="png" selected>PNG (Nét nhất, giữ nền trong suốt)</option>
+                <option value="webp">WebP (Nhẹ, giữ nền trong suốt)</option>
+                <option value="jpg">JPG (Nền trắng, rất nhẹ)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Tiền tố tên file (tuỳ chọn)</label>
+              <input type="text" id="extract-prefix" placeholder="Bỏ trống = dùng tên file gốc" />
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label>Lấy mỗi N frame (1 = lấy tất cả)</label>
+              <input type="number" id="extract-every-n" min="1" max="60" value="1" />
+            </div>
+            <div class="field">
+              <label>Giới hạn số frame tối đa</label>
+              <input type="number" id="extract-max-frames" min="1" max="1000" value="300" />
+            </div>
+          </div>
+
+          <button id="btn-extract-run" class="btn-primary">🎞️ Tách Frame &amp; Đóng gói ZIP</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>3. Danh sách Frame &amp; Tải ZIP</h2>
+            <a id="btn-extract-zip" class="btn-secondary hidden" href="#" download>📦 Tải toàn bộ Frame (.ZIP)</a>
+          </div>
+          <div id="extract-status" class="status-box hidden"></div>
+          <div id="extract-results" class="sticker-results">
+            <div class="empty-state">Tải lên 1 file GIF, WebP động hoặc video MP4 bên trái để tách tất cả frame ảnh và tải về dạng .ZIP.</div>
+          </div>
+          <div id="extract-more-wrap" class="hidden" style="text-align:center; margin-top:12px;">
+            <button type="button" id="btn-extract-show-all" class="btn-secondary">Hiện tất cả frame</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: 2D CODE STICKER -->
     <section id="tab-vector" class="tab-panel">
       <div class="grid-2">
         <div class="card">
