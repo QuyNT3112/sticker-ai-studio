@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from backend.config import BASE_DIR, EXTRACTED_FRAMES_DIR, OUTPUT_DIR, RESIZED_DIR, SEARCH_CACHE_DIR, STICKERS_DIR
+from backend.config import ANIMATED_STICKERS_DIR, BASE_DIR, EXTRACTED_FRAMES_DIR, OUTPUT_DIR, RESIZED_DIR, SEARCH_CACHE_DIR, STICKERS_DIR
 from backend.services.animated_sticker_service import (
     generate_animated_from_image_ai,
     generate_animated_from_image_preset,
@@ -282,6 +282,29 @@ async def api_animated_generate(
             error_message=str(exc),
         )
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/animated/frame/{batch_id}/{frame_name}")
+async def download_animated_single_frame(batch_id: str, frame_name: str):
+    if not batch_id.isalnum():
+        raise HTTPException(status_code=400, detail="Invalid batch_id")
+    if not (frame_name.startswith("frame_") and frame_name.endswith(".png") and frame_name[6:-4].isdigit()):
+        raise HTTPException(status_code=400, detail="Invalid frame_name")
+
+    zip_path = ANIMATED_STICKERS_DIR / f"anim_{batch_id}_frames.zip"
+    if not zip_path.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy gói frame của batch này")
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        if frame_name not in zf.namelist():
+            raise HTTPException(status_code=404, detail="Không tìm thấy frame")
+        data = zf.read(frame_name)
+
+    return Response(
+        content=data,
+        media_type="image/png",
+        headers={"Content-Disposition": f'attachment; filename="{frame_name}"'},
+    )
 
 
 @app.post("/api/vector/sticker")

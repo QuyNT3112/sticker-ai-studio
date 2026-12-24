@@ -334,6 +334,24 @@ $("#btn-anim-generate").addEventListener("click", async () => {
     zipLink.setAttribute("download", `${baseName}_frames.zip`);
     dlBar.classList.remove("hidden");
 
+    const frameCards = Array.from({ length: data.total_frames }, (_, idx) => {
+      const n = idx + 1;
+      const num3 = String(n).padStart(3, "0");
+      const frameFile = `frame_${num3}.png`;
+      const frameUrl = `/api/animated/frame/${data.batch_id}/${frameFile}`;
+      const dlName = `${baseName}_${frameFile}`;
+      return `
+        <div class="sticker-card">
+          <div class="img-box checkerboard" style="height: 120px; padding: 6px;">
+            <img src="${frameUrl}" alt="Frame ${n}" loading="lazy" />
+          </div>
+          <div class="meta" style="padding: 6px 8px;">
+            <strong>Frame #${n}</strong>
+            <a class="btn-secondary" href="${frameUrl}" download="${dlName}" style="padding: 4px 8px;">⬇ Tải</a>
+          </div>
+        </div>`;
+    }).join("");
+
     $("#anim-results").innerHTML = `
       <div class="anim-preview-grid">
         <div class="sticker-card">
@@ -356,9 +374,21 @@ $("#btn-anim-generate").addEventListener("click", async () => {
         </div>
       </div>
       <div class="sticker-card mt-12">
-        <div class="meta"><strong>Bảng kiểm tra Keyframes (Contact Sheet)</strong><span>Không vấp / không frame lỗi</span></div>
+        <div class="meta">
+          <strong>Bảng kiểm tra Keyframes (Contact Sheet)</strong>
+          <a class="btn-secondary" href="${data.files.contact_sheet}" download="${baseName}_contact_sheet.png" style="padding: 4px 10px;">⬇ Tải Contact Sheet</a>
+        </div>
         <div class="checkerboard" style="padding: 10px; text-align: center;">
           <img src="${data.files.contact_sheet}?t=${Date.now()}" alt="Keyframes Contact Sheet" style="max-width: 100%; border-radius: 6px;" />
+        </div>
+      </div>
+      <div class="sticker-card mt-12">
+        <div class="meta">
+          <strong>Tải riêng từng Frame (${data.total_frames} ảnh PNG nền trong suốt)</strong>
+          <a class="btn-secondary" href="${data.files.frames_zip}" download="${baseName}_frames.zip" style="padding: 4px 10px;">📦 Tải tất cả (.ZIP)</a>
+        </div>
+        <div class="sticker-results" style="padding: 12px; grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 10px;">
+          ${frameCards}
         </div>
       </div>
     `;
