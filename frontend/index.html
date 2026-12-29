@@ -25,6 +25,7 @@
   <nav class="tabs">
     <button class="tab-btn active" data-tab="studio">🎨 Sticker Studio (AI Diffusion)</button>
     <button class="tab-btn" data-tab="animated">🎬 Sticker Chuyển Động (Offline AI)</button>
+    <button class="tab-btn" data-tab="video">🎥 Ảnh → Video (MP4 AI)</button>
     <button class="tab-btn" data-tab="resize">📦 Resize &amp; Đổi tên (Batch GIF/WebP)</button>
     <button class="tab-btn" data-tab="extract">🎞️ Tách Frame (GIF/WebP/MP4)</button>
     <button class="tab-btn" data-tab="vector">📐 2D Code Sticker (Đồ hoạ Vector)</button>
@@ -623,6 +624,114 @@
       </div>
     </section>
 
+    <!-- TAB: IMAGE TO VIDEO (MP4) -->
+    <section id="tab-video" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. Ảnh đầu vào &amp; Cấu hình SVD-XT (MP4)</h2>
+          <p class="hint" style="margin-bottom:12px;">
+            Dùng model <strong>Stable Video Diffusion XT (fp16)</strong> chạy hoàn toàn offline trên GPU, giữ nguyên chi tiết lông/cảnh vật/ánh sáng và kết hợp <strong>nội suy quang học DIS</strong> để chuyển động mượt mà không khựng giật.
+          </p>
+
+          <div class="field">
+            <label>Ảnh gốc (đơn giản, ít đối tượng càng mượt)</label>
+            <div class="dropzone" id="video-dropzone">
+              <input type="file" id="video-input-file" accept="image/*" hidden />
+              <div id="video-input-empty">
+                <p>Kéo thả ảnh vào đây hoặc <strong>chọn tệp</strong></p>
+                <span>Hỗ trợ JPG, PNG, WebP — tự giữ đúng tỷ lệ khung hình</span>
+              </div>
+              <div id="video-input-preview-wrap" class="preview-wrap hidden">
+                <img id="video-input-preview" alt="Input for Video" />
+                <button type="button" id="video-input-clear" class="btn-danger-sm">Xoá ảnh</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label>Độ phân giải</label>
+              <select id="video-resolution">
+                <option value="hd" selected>HD (1024×576 / giữ nét cao nhất)</option>
+                <option value="balanced">Cân bằng (896×512 / nhanh hơn)</option>
+                <option value="fast">Nhanh (768×448 / thử nghiệm nhanh)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Kiểu phát</label>
+              <select id="video-loop-mode">
+                <option value="forward" selected>Một chiều (tự nhiên)</option>
+                <option value="pingpong">Lặp mượt (Ping-Pong)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label>Cường độ chuyển động: <span id="video-motion-val">110</span></label>
+              <input type="range" id="video-motion" min="30" max="200" step="5" value="110" />
+              <small class="hint">60–90: êm dịu, giữ nét tốt | 110–140: sống động hơn</small>
+            </div>
+            <div class="field">
+              <label>Độ bám ảnh gốc (Noise Aug): <span id="video-noise-val">0.02</span></label>
+              <input type="range" id="video-noise" min="0" max="0.10" step="0.01" value="0.02" />
+              <small class="hint">Càng thấp càng sát ảnh gốc (khuyên dùng 0.02)</small>
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label>Nội suy làm mượt (DIS Optical Flow)</label>
+              <select id="video-interp">
+                <option value="1">1× (Gốc 25 frame AI)</option>
+                <option value="2" selected>2× (49 frame — Rất mượt, khuyên dùng)</option>
+                <option value="3">3× (73 frame — Siêu mượt)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>FPS xuất MP4</label>
+              <select id="video-fps">
+                <option value="12">12 fps (chậm, rõ động tác)</option>
+                <option value="16" selected>16 fps (cân bằng, mượt)</option>
+                <option value="24">24 fps (chuẩn điện ảnh)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label>Số bước AI (Steps): <span id="video-steps-val">25</span></label>
+              <input type="range" id="video-steps" min="14" max="35" step="1" value="25" />
+            </div>
+            <div class="field">
+              <label>Seed (-1 = ngẫu nhiên)</label>
+              <input type="number" id="video-seed" value="-1" />
+            </div>
+          </div>
+
+          <button id="btn-video-generate" class="btn-primary w-full">🎬 Tạo Video MP4 Mượt</button>
+          <div id="video-status" class="status-box hidden"></div>
+        </div>
+
+        <div class="card">
+          <h2>2. Xem trước &amp; Tải Video MP4</h2>
+          <div id="video-result-empty" class="empty-state">
+            <p>Video MP4 chất lượng cao (H.264) sẽ hiển thị ở đây sau khi tạo.</p>
+          </div>
+          <div id="video-result-wrap" class="hidden">
+            <div style="border-radius:12px;overflow:hidden;background:#090b10;border:1px solid var(--border);margin-bottom:12px;">
+              <video id="video-player" controls autoplay loop muted playsinline style="width:100%;display:block;max-height:460px;"></video>
+            </div>
+            <div id="video-meta" class="status-box" style="margin-bottom:12px;"></div>
+            <div class="anim-actions">
+              <a id="video-download-mp4" class="btn-primary" download>⬇️ Tải Video MP4</a>
+              <a id="video-download-preview" class="btn-secondary" download>🖼️ Tải ảnh Preview</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- TAB 5: DATA PIPELINE & CATALOG -->
     <section id="tab-data" class="tab-panel">
       <div class="card mb-16">
@@ -706,6 +815,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20261229_1"></script>
 </body>
 </html>

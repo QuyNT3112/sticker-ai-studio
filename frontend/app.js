@@ -36,13 +36,15 @@ $("#btn-unload").addEventListener("click", async () => {
 
 // Helper for drag & drop file input
 let studioRefLocalUrl = null;
-function setupDropzone(dropzoneId, inputId, emptyId, wrapId, previewId, clearId, onClearExtra) {
+let videoSelectedFile = null;
+function setupDropzone(dropzoneId, inputId, emptyId, wrapId, previewId, clearId, onClearExtra, onFileSelected) {
   const dz = $(dropzoneId);
   const inp = $(inputId);
   const empty = $(emptyId);
   const wrap = $(wrapId);
   const prev = $(previewId);
   const clearBtn = $(clearId);
+  if (!dz || !inp || !empty || !wrap || !prev || !clearBtn) return;
 
   const showFile = (file) => {
     if (!file) return;
@@ -50,27 +52,44 @@ function setupDropzone(dropzoneId, inputId, emptyId, wrapId, previewId, clearId,
     prev.src = url;
     empty.classList.add("hidden");
     wrap.classList.remove("hidden");
+    if (onFileSelected) onFileSelected(file);
   };
 
   dz.addEventListener("click", (e) => {
     if (e.target !== clearBtn) inp.click();
   });
-  dz.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    dz.classList.add("dragover");
+  ["dragenter", "dragover"].forEach((evt) => {
+    dz.addEventListener(evt, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dz.classList.add("dragover");
+    });
   });
-  dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+  dz.addEventListener("dragleave", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dz.classList.remove("dragover");
+  });
   dz.addEventListener("drop", (e) => {
     e.preventDefault();
+    e.stopPropagation();
     dz.classList.remove("dragover");
-    if (e.dataTransfer.files.length) {
-      inp.files = e.dataTransfer.files;
-      showFile(inp.files[0]);
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length) {
+      const file = files[0];
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        inp.files = dt.files;
+      } catch {
+        // Fallback: keep file reference in callback even if browser blocks inp.files assignment
+      }
+      showFile(file);
       if (onClearExtra) onClearExtra();
     }
   });
   inp.addEventListener("change", () => {
-    if (inp.files.length) {
+    if (inp.files && inp.files.length) {
       showFile(inp.files[0]);
       if (onClearExtra) onClearExtra();
     }
@@ -81,6 +100,7 @@ function setupDropzone(dropzoneId, inputId, emptyId, wrapId, previewId, clearId,
     prev.src = "";
     wrap.classList.add("hidden");
     empty.classList.remove("hidden");
+    if (onFileSelected) onFileSelected(null);
     if (onClearExtra) onClearExtra();
   });
 }
@@ -1080,6 +1100,92 @@ $("#btn-data-scan").addEventListener("click", async () => {
     if (!res.ok) throw new Error(data.detail || "Lỗi ETL scan");
     status.textContent = `✅ Hoàn tất ETL trong ${data.elapsed_sec}s | Đã lập chỉ mục: ${data.scanned} file | Hỏng: ${data.corrupt} | Dọn bản ghi cũ: ${data.pruned_stale}`;
     await loadDataDashboard();
+  } catch (err) {
+    status.className = "status-box error";
+    status.textContent = `❌ ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ==================== TAB: IMAGE TO VIDEO (MP4) ====================
+setupDropzone(
+  "#video-dropzone",
+  "#video-input-file",
+  "#video-input-empty",
+  "#video-input-preview-wrap",
+  "#video-input-preview",
+  "#video-input-clear",
+  null,
+  (f) => { videoSelectedFile = f; }
+);
+
+$("#video-motion")?.addEventListener("input", (e) => {
+  $("#video-motion-val").textContent = e.target.value;
+});
+$("#video-noise")?.addEventListener("input", (e) => {
+  $("#video-noise-val").textContent = e.target.value;
+});
+$("#video-steps")?.addEventListener("input", (e) => {
+  $("#video-steps-val").textContent = e.target.value;
+});
+
+$("#btn-video-generate")?.addEventListener("click", async () => {
+  const fileInput = $("#video-input-file");
+  const status = $("#video-status");
+  const btn = $("#btn-video-generate");
+  const chosenFile = videoSelectedFile || (fileInput.files && fileInput.files[0]) || null;
+
+  if (!chosenFile) {
+    status.className = "status-box error";
+    status.textContent = "⚠️ Vui lòng tải lên 1 bức ảnh trước khi tạo video MP4.";
+    status.classList.remove("hidden");
+    return;
+  }
+
+  btn.disabled = true;
+  status.className = "status-box";
+  status.textContent = "⏳ Đang chạy SVD-XT (fp16) + nội suy quang học DIS để xuất MP4 mượt (~60–180s trên RTX 3060)...";
+  status.classList.remove("hidden");
+
+  const fd = new FormData();
+  fd.append("image", chosenFile);
+  fd.append("model_key", "svd-xt");
+  fd.append("resolution", $("#video-resolution").value);
+  fd.append("loop_mode", $("#video-loop-mode").value);
+  fd.append("motion_bucket_id", $("#video-motion").value);
+  fd.append("noise_aug_strength", $("#video-noise").value);
+  fd.append("interp_factor", $("#video-interp").value);
+  fd.append("fps", $("#video-fps").value);
+  fd.append("num_inference_steps", $("#video-steps").value);
+  fd.append("seed", $("#video-seed").value || "-1");
+
+  try {
+    const res = await fetch("/api/video/generate", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Lỗi tạo video MP4");
+
+    $("#video-result-empty").classList.add("hidden");
+    $("#video-result-wrap").classList.remove("hidden");
+
+    const player = $("#video-player");
+    player.src = `${data.files.mp4}?t=${Date.now()}`;
+    player.load();
+
+    const dlMp4 = $("#video-download-mp4");
+    dlMp4.href = data.files.mp4;
+    dlMp4.download = data.mp4_filename || "video.mp4";
+
+    const dlPrev = $("#video-download-preview");
+    dlPrev.href = data.files.preview;
+    dlPrev.download = `preview_${data.batch_id}.png`;
+
+    $("#video-meta").textContent =
+      `✅ ${data.width}×${data.height} | ${data.raw_frames}→${data.total_frames} frame (${data.interp_factor}×) @ ${data.fps} fps ` +
+      `| Thời lượng: ${data.duration_sec}s | Dung lượng: ${data.size_mb} MB | Độ mượt: ${data.smoothness_score}/100 | Seed: ${data.seed} | ${data.elapsed_sec}s`;
+
+    status.textContent = `✅ Xuất video MP4 thành công trong ${data.elapsed_sec}s!`;
+    refreshSystemInfo();
   } catch (err) {
     status.className = "status-box error";
     status.textContent = `❌ ${err.message}`;

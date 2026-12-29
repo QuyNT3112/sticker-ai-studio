@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from backend.config import ANIMATED_STICKERS_DIR, BASE_DIR, EXTRACTED_FRAMES_DIR, OUTPUT_DIR, RESIZED_DIR, SEARCH_CACHE_DIR, STICKERS_DIR
+from backend.config import ANIMATED_STICKERS_DIR, BASE_DIR, EXTRACTED_FRAMES_DIR, OUTPUT_DIR, RESIZED_DIR, SEARCH_CACHE_DIR, STICKERS_DIR, VIDEO_DIR
 from backend.services.animated_sticker_service import (
     generate_animated_from_image_ai,
     generate_animated_from_image_preset,
@@ -29,6 +29,7 @@ from backend.services.data_catalog import (
 )
 from backend.services.frame_extractor_service import extract_frames_to_zip
 from backend.services.image_scraper import search_and_download_candidates
+from backend.services.image_to_video_service import generate_video_from_image
 from backend.services.model_manager import model_manager
 from backend.services.resize_service import batch_resize_animated
 from backend.services.search_ai import expand_keywords_fast, expand_keywords_vlm, rank_similar_images
@@ -636,6 +637,84 @@ async def download_search_zip(search_id: str):
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="ai_search_{search_id}.zip"'},
     )
+
+
+@app.post("/api/video/generate")
+async def api_video_generate(
+    image: UploadFile = File(...),
+    model_key: str = Form("svd-xt"),
+    resolution: str = Form("hd"),
+    num_frames: int = Form(25),
+    num_inference_steps: int = Form(25),
+    motion_bucket_id: int = Form(110),
+    noise_aug_strength: float = Form(0.02),
+    interp_factor: int = Form(2),
+    fps: float = Form(16.0),
+    loop_mode: str = Form("forward"),
+    sharpen_amount: float = Form(0.2),
+    crf: int = Form(17),
+    seed: Optional[int] = Form(-1),
+):
+    if not image.filename:
+        raise HTTPException(status_code=400, detail="Vui lòng tải lên 1 ảnh để chuyển sang video MP4.")
+    raw = await image.read()
+    try:
+        pil_img = Image.open(io.BytesIO(raw))
+        result = generate_video_from_image(
+            image=pil_img,
+            model_key=model_key,
+            resolution=resolution,
+            num_frames=num_frames,
+            num_inference_steps=num_inference_steps,
+            motion_bucket_id=motion_bucket_id,
+            noise_aug_strength=noise_aug_strength,
+            interp_factor=interp_factor,
+            fps=fps,
+            loop_mode=loop_mode,
+            sharpen_amount=sharpen_amount,
+            crf=crf,
+            seed=seed,
+        )
+        out_paths = [
+            BASE_DIR / result["files"][k].lstrip("/")
+            for k in ("mp4", "preview")
+            if k in result.get("files", {})
+        ]
+        record_pipeline_run(
+            pipeline_name="image_to_video_mp4",
+            model_key=result.get("model"),
+            prompt_raw=f"i2v:{image.filename}",
+            prompt_used=f"motion={motion_bucket_id},noise={noise_aug_strength},interp={interp_factor}x,loop={loop_mode}",
+            seed=result.get("seed"),
+            params={
+                "resolution": resolution,
+                "num_frames": num_frames,
+                "steps": num_inference_steps,
+                "motion_bucket_id": motion_bucket_id,
+                "interp_factor": interp_factor,
+                "fps": fps,
+                "loop_mode": loop_mode,
+                "crf": crf,
+            },
+            status="success",
+            elapsed_sec=result.get("elapsed_sec"),
+            output_count=len(out_paths),
+            output_files=out_paths,
+            asset_type="dataset_asset",
+            collection="videos",
+            batch_id=result.get("batch_id"),
+            smoothness_score=result.get("smoothness_score"),
+        )
+        return result
+    except Exception as exc:
+        record_pipeline_run(
+            pipeline_name="image_to_video_mp4",
+            model_key=model_key,
+            prompt_raw=f"i2v:{image.filename}",
+            status="failed",
+            error_message=str(exc),
+        )
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ==================== DATA ENGINEERING CATALOG & ETL API ====================

@@ -14,12 +14,13 @@ os.environ.setdefault("U2NET_HOME", r"D:\Model LLM\u2net_cache")
 OUTPUT_DIR = BASE_DIR / "outputs"
 STICKERS_DIR = OUTPUT_DIR / "stickers"
 ANIMATED_STICKERS_DIR = OUTPUT_DIR / "animated_stickers"
+VIDEO_DIR = OUTPUT_DIR / "videos"
 RESIZED_DIR = OUTPUT_DIR / "resized"
 EXTRACTED_FRAMES_DIR = OUTPUT_DIR / "extracted_frames"
 SEARCH_CACHE_DIR = OUTPUT_DIR / "search_cache"
 UPLOAD_DIR = OUTPUT_DIR / "uploads"
 
-for d in (OUTPUT_DIR, STICKERS_DIR, ANIMATED_STICKERS_DIR, RESIZED_DIR, EXTRACTED_FRAMES_DIR, SEARCH_CACHE_DIR, UPLOAD_DIR):
+for d in (OUTPUT_DIR, STICKERS_DIR, ANIMATED_STICKERS_DIR, VIDEO_DIR, RESIZED_DIR, EXTRACTED_FRAMES_DIR, SEARCH_CACHE_DIR, UPLOAD_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 HF_TOKEN = os.getenv("HF_TOKEN", "").strip() or None
@@ -71,5 +72,15 @@ ANIMATED_MODELS = {
         "guidance_scale": 1.8,
         "label": "AnimateDiff-Lightning 8-step + DreamShaper-8 (Mượt, Offline, ~8-12s)",
         "vram_gb": 5.5,
+    },
+}
+
+VIDEO_MODELS = {
+    "svd-xt": {
+        "id": "stabilityai/stable-video-diffusion-img2vid-xt",
+        "label": "Stable Video Diffusion XT (Ảnh thật → MP4 mượt, giữ nét cao)",
+        "default_frames": 25,
+        "default_steps": 25,
+        "vram_gb": 8.5,
     },
 }

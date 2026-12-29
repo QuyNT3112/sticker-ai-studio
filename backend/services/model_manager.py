@@ -2,7 +2,7 @@ import gc
 import threading
 import torch
 from typing import Any, Optional
-from backend.config import ANIMATED_MODELS, HF_TOKEN, MODEL_REGISTRY, SEARCH_MODELS
+from backend.config import ANIMATED_MODELS, HF_TOKEN, MODEL_REGISTRY, SEARCH_MODELS, VIDEO_MODELS
 
 
 class ModelManager:
@@ -32,6 +32,7 @@ class ModelManager:
             "hf_token_configured": bool(HF_TOKEN),
             "models": MODEL_REGISTRY,
             "animated_models": ANIMATED_MODELS,
+            "video_models": VIDEO_MODELS,
         }
         if torch.cuda.is_available():
             props = torch.cuda.get_device_properties(0)
@@ -259,6 +260,38 @@ class ModelManager:
                 pipe.enable_vae_tiling()
             if self.device == "cuda":
                 pipe.enable_model_cpu_offload()
+
+            self._active_pipe = pipe
+            self._active_key = cache_key
+            return self._active_pipe
+
+    def get_svd_pipeline(self, model_key: str = "svd-xt") -> Any:
+        """Load Stable Video Diffusion XT (fp16) with CPU offload for 12GB VRAM."""
+        cache_key = f"video:{model_key}"
+        with self._lock:
+            if self._active_key == cache_key and self._active_pipe is not None:
+                return self._active_pipe
+
+            self.unload_heavy_model()
+
+            if model_key not in VIDEO_MODELS:
+                raise ValueError(f"Unknown video model key: {model_key}")
+
+            from diffusers import StableVideoDiffusionPipeline
+
+            cfg = VIDEO_MODELS[model_key]
+            model_id = str(cfg["id"])
+            dtype = torch.float16 if self.device == "cuda" else torch.float32
+
+            pipe = StableVideoDiffusionPipeline.from_pretrained(
+                model_id,
+                torch_dtype=dtype,
+                variant="fp16" if dtype == torch.float16 else None,
+            )
+            if self.device == "cuda":
+                pipe.enable_model_cpu_offload()
+            else:
+                pipe = pipe.to(self.device)
 
             self._active_pipe = pipe
             self._active_key = cache_key
